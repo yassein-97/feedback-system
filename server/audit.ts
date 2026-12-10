@@ -20,14 +20,14 @@ function auditJson(values?: AuditValues) {
     .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[redacted token]') : value)
 }
 
-export function recordAudit(event: {
+export async function recordAudit(event: {
   actor: string; role: string; action: string; pageId?: string; portfolioId?: string;
   targetId: string; before?: AuditValues; after?: AuditValues; versionId?: string; roundId?: string;
 }) {
   const portfolioId = event.portfolioId ?? (event.pageId
-    ? db.prepare('SELECT portfolio_id FROM projects WHERE id = ?').get(event.pageId)?.portfolio_id as string | undefined
+    ? (await db.prepare('SELECT portfolio_id FROM projects WHERE id = ?').get(event.pageId))?.portfolio_id as string | undefined
     : undefined)
-  db.prepare(`INSERT INTO audit_events
+  await db.prepare(`INSERT INTO audit_events
     (id, actor, role, action, occurred_at, portfolio_id, page_id, version_id, round_id, target_id, before_json, after_json, correlation_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(randomUUID(), event.actor, event.role, event.action, new Date().toISOString(), portfolioId ?? null,

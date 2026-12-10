@@ -17,20 +17,20 @@ export function reviewerEmailHash(email: string) {
   return hash('google-email\n' + email.trim().toLowerCase())
 }
 
-export function googleGuest(req: Request) {
+export async function googleGuest(req: Request) {
   const token = cookieToken(req, cookie)
   if (!googleClientId || !token) return undefined
-  return db.prepare(`
+  return await db.prepare(`
     SELECT subject_hash, display_name, email_hash FROM google_guest_sessions
     WHERE token_hash = ? AND client_id = ? AND expires_at > ?
   `).get(hash(token), googleClientId, Date.now()) as GoogleGuest | undefined
 }
 
-export function issueGoogleNonce(projectId: string, guestHash: string) {
+export async function issueGoogleNonce(projectId: string, guestHash: string) {
   const nonce = newToken()
-  transaction(() => {
-    db.prepare('DELETE FROM google_guest_nonces WHERE expires_at <= ?').run(Date.now())
-    db.prepare('INSERT INTO google_guest_nonces VALUES (?, ?, ?, ?)')
+  await transaction(async () => {
+    await db.prepare('DELETE FROM google_guest_nonces WHERE expires_at <= ?').run(Date.now())
+    await db.prepare('INSERT INTO google_guest_nonces VALUES (?, ?, ?, ?)')
       .run(hash(nonce), guestHash, projectId, Date.now() + nonceAge)
   })
   return nonce
@@ -60,19 +60,19 @@ export async function verifyGoogleCredential(credential: unknown) {
   return { subject: hash('google\n' + payload.sub), name, nonce, emailHash }
 }
 
-export function connectGoogleGuest(req: Request, res: Response, projectId: string, guestHash: string,
+export async function connectGoogleGuest(req: Request, res: Response, projectId: string, guestHash: string,
   identity: Awaited<ReturnType<typeof verifyGoogleCredential>>,
 ) {
   const token = newToken()
   const previous = cookieToken(req, cookie)
-  transaction(() => {
-    const matched = db.prepare(`
+  await transaction(async () => {
+    const matched = await db.prepare(`
       DELETE FROM google_guest_nonces WHERE nonce_hash = ? AND guest_hash = ? AND project_id = ? AND expires_at > ?
     `).run(hash(identity.nonce), guestHash, projectId, Date.now())
     if (!matched.changes) throw new ApiError(400, 'This sign-in expired. Reopen Google sign-in and try again.')
-    db.prepare('DELETE FROM google_guest_sessions WHERE expires_at <= ?').run(Date.now())
-    if (previous) db.prepare('DELETE FROM google_guest_sessions WHERE token_hash = ?').run(hash(previous))
-    db.prepare(`
+    await db.prepare('DELETE FROM google_guest_sessions WHERE expires_at <= ?').run(Date.now())
+    if (previous) await db.prepare('DELETE FROM google_guest_sessions WHERE token_hash = ?').run(hash(previous))
+    await db.prepare(`
       INSERT INTO google_guest_sessions (token_hash, client_id, subject_hash, display_name, expires_at, email_hash)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(hash(token), googleClientId!, identity.subject, identity.name, Date.now() + sessionAge, identity.emailHash)
@@ -80,8 +80,8 @@ export function connectGoogleGuest(req: Request, res: Response, projectId: strin
   res.cookie(cookie, token, { ...cookieOptions, maxAge: sessionAge })
 }
 
-export function disconnectGoogleGuest(req: Request, res: Response) {
+export async function disconnectGoogleGuest(req: Request, res: Response) {
   const token = cookieToken(req, cookie)
-  if (token) db.prepare('DELETE FROM google_guest_sessions WHERE token_hash = ?').run(hash(token))
+  if (token) await db.prepare('DELETE FROM google_guest_sessions WHERE token_hash = ?').run(hash(token))
   res.clearCookie(cookie, cookieOptions)
 }

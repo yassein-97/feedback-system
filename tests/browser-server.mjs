@@ -33,6 +33,7 @@ export async function withBrowserServer(work, { serverImport, importOrigins = ''
   const child = spawn(process.execPath, [...preload, 'server/index.ts'], {
     env: {
       ...process.env,
+      VERCEL: '', TURSO_DATABASE_URL: '', TURSO_AUTH_TOKEN: '',
       NODE_ENV: 'production', APP_ORIGIN: origin, API_PORT: String(port), API_HOST: '127.0.0.1',
       OWNER_EMAIL: credentials.email, OWNER_NAME: 'Browser QA',
       OWNER_PASSWORD_HASH: 'scrypt:' + salt.toString('hex') + ':' + digest.toString('hex'),

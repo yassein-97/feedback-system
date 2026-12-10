@@ -7,6 +7,7 @@ export default defineConfig(({ mode }) => {
   const proxy = { '/api': target, '/previews': target, '/review-bridge.js': target }
   return {
     plugins: [react()],
+    define: { 'import.meta.env.VITE_RMC_VERCEL': JSON.stringify(process.env.VERCEL === '1') },
     server: {
       host: 'localhost', port: 5173, strictPort: true, proxy,
       fs: {

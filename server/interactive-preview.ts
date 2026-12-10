@@ -44,10 +44,10 @@ const preparedInteractive = preparedDocuments<string>((markup) => markup)
 const preparedSnapshot = preparedDocuments<Snapshot>((snapshot) => snapshot?.hasSource ? snapshot.markup : '')
 const formPreviews = new Map<string, boolean>()
 
-export function hasFormPreview(id: string) {
+export async function hasFormPreview(id: string) {
   const known = formPreviews.get(id)
   if (known !== undefined) return known
-  const saved = findPreviewSource(id)
+  const saved = await findPreviewSource(id)
   if (!saved?.source_html) return false
   const url = new URL(saved.source_url)
   const available = isImportOrigin(url.origin) && hasSnapshotForm(saved.source_html, url)
@@ -58,14 +58,14 @@ export function hasFormPreview(id: string) {
 }
 
 async function loadInteractivePreview(id: string, forms: boolean) {
-  const saved = findPreviewSource(id)
+  const saved = await findPreviewSource(id)
   if (!saved) throw new ApiError(404, 'Preview page not found.')
   const url = new URL(saved.source_url)
   if (!isImportOrigin(url.origin)) throw new ApiError(403, 'This landing page origin is no longer approved.')
   if (saved.source_html !== null) return prepareInteractive({ url, html: saved.source_html }, id, forms)
 
   const source = await fetchPreviewPage(url.href)
-  const stored = db.prepare('UPDATE previews SET source_url = ?, source_html = ? WHERE id = ?')
+  const stored = await db.prepare('UPDATE previews SET source_url = ?, source_html = ? WHERE id = ?')
     .run(source.url.href, source.html, id)
   if (!stored.changes) throw new ApiError(404, 'Preview page not found.')
   return prepareInteractive(source, id, forms)
@@ -77,7 +77,7 @@ export function interactivePreview(id: string, forms = false) {
 }
 
 async function loadSnapshotPreview(id: string) {
-  const saved = findSnapshotWithSource(id)
+  const saved = await findSnapshotWithSource(id)
   if (!saved) return
   const url = new URL(saved.source_url)
   const rendered = isImportOrigin(url.origin)

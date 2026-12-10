@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import type { Request, RequestHandler, Response } from 'express'
 import { rateLimit } from 'express-rate-limit'
+import { sharedRateLimits } from './rate-limit-store.ts'
 import type { Anchor, ReviewContext } from '../shared/review.ts'
 import { limits } from '../shared/review.ts'
 import { isReviewAnchor, isReviewContext } from '../shared/review-context.ts'
@@ -27,10 +28,12 @@ import { approvalProgress, canRevokeApproval, revokeApproval, submitApproval } f
 import { captureRegisteredBuild } from './version-artifacts.ts'
 import { recordAudit } from './audit.ts'
 import { previewTicket } from './preview-access.ts'
+import { sendContent } from './response-content.ts'
 
 
 const limitMessage = (error: string) => ({ error })
 const signInLimit = rateLimit({
+  store: sharedRateLimits('owner-sign-in'),
   windowMs: 15 * 60_000,
   limit: 8,
   skipSuccessfulRequests: true,
@@ -39,9 +42,10 @@ const signInLimit = rateLimit({
   message: limitMessage('Too many sign-in attempts. Try again in a few minutes.'),
 })
 const guestWriteLimit = rateLimit({
+  store: sharedRateLimits('review-write'),
   windowMs: 60_000,
   limit: 20,
-  skip: (req) => !req.get('Authorization') && isOwner(req),
+  skip: async (req) => !req.get('Authorization') && await isOwner(req),
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message: limitMessage('You are posting too quickly. Try again in a minute.'),
@@ -82,29 +86,29 @@ function contextFrom(value: unknown): ReviewContext | undefined {
     ...(query && { query: { lang: query.lang, theme: query.theme, dir: query.dir } }) }
 }
 
-const requireOwner: RequestHandler = (req, _res, next) => {
-  if (req.get('Authorization') !== undefined || !isOwner(req)) throw new ApiError(401, 'Sign in to continue.')
+const requireOwner: RequestHandler = async (req, _res, next) => {
+  if (req.get('Authorization') !== undefined || !(await isOwner(req))) throw new ApiError(401, 'Sign in to continue.')
   next()
 }
 
-function requireProject(projectId: string) {
-  const project = findProject(projectId)
+async function requireProject(projectId: string) {
+  const project = await findProject(projectId)
   if (!project) throw new ApiError(404, 'Project not found.')
   return project
 }
 
-function reviewRole(req: Request, projectId: string) {
+async function reviewRole(req: Request, projectId: string) {
   if (req.get('Authorization') !== undefined) {
-    if (shareGrant(req, projectId)) return 'guest'
+    if (await shareGrant(req, projectId)) return 'guest'
     throw new ApiError(404, 'This review link is unavailable or has been revoked.')
   }
-  if (isOwner(req)) return 'owner'
+  if (await isOwner(req)) return 'owner'
   throw new ApiError(401, 'Sign in or use a valid shared review link.')
 }
 
-function reviewViewer(req: Request, projectId: string, res?: Response): ReviewViewer {
-  const role = reviewRole(req, projectId)
-  return role === 'guest' ? { role, guestHash: guestIdentity(req, res), google: googleGuest(req) } : { role, guestHash: null }
+async function reviewViewer(req: Request, projectId: string, res?: Response): Promise<ReviewViewer> {
+  const role = await reviewRole(req, projectId)
+  return role === 'guest' ? { role, guestHash: guestIdentity(req, res), google: await googleGuest(req) } : { role, guestHash: null }
 }
 
 function resourceId(value: unknown) {
@@ -132,17 +136,24 @@ function requestKey(req: Request, required = false) {
 }
 
 export const previews = loadPreviews()
-registerPreviews(previews)
+let registeredPreviews: Promise<void> | undefined
 export const api = Router()
+api.use(async (_req, _res, next) => {
+  await (registeredPreviews ??= registerPreviews(previews).catch((error) => {
+    registeredPreviews = undefined
+    throw error
+  }))
+  next()
+})
 api.use(reviewAccessRouter, portfolioRouter, reportingRouter, reviewExtrasRouter)
 
-api.get('/health', (_req, res) => {
-  db.prepare('SELECT 1').get()
+api.get('/health', async (_req, res) => {
+  await db.prepare('SELECT 1').get()
   res.json({ status: 'ok' })
 })
 
-api.get('/session', (req, res) => {
-  res.json({ owner: isOwner(req) ? { name: ownerName } : null })
+api.get('/session', async (req, res) => {
+  res.json({ owner: await isOwner(req) ? { name: ownerName } : null })
 })
 
 api.post('/session', signInLimit, async (req, res) => {
@@ -154,33 +165,33 @@ api.post('/session', signInLimit, async (req, res) => {
   if (!(await passwordMatches(password)) || email !== ownerEmail) {
     throw new ApiError(401, 'The email or password is incorrect.')
   }
-  openSession(req, res)
+  await openSession(req, res)
   res.json({ owner: { name: ownerName } })
 })
 
-api.delete('/session', (req, res) => {
-  closeSession(req, res)
+api.delete('/session', async (req, res) => {
+  await closeSession(req, res)
   res.sendStatus(204)
 })
 
-api.get('/projects', requireOwner, (_req, res) => {
-  res.json({ projects: listProjects(), previews, importOrigins })
+api.get('/projects', requireOwner, async (_req, res) => {
+  res.json({ projects: await listProjects(), previews, importOrigins })
 })
 
-api.get('/analytics', requireOwner, (req, res) => {
-  res.json(workspaceAnalytics(req.query.timeZone))
+api.get('/analytics', requireOwner, async (req, res) => {
+  res.json(await workspaceAnalytics(req.query.timeZone))
 })
 
-api.get('/notifications', requireOwner, (_req, res) => {
-  res.json(notifications())
+api.get('/notifications', requireOwner, async (_req, res) => {
+  res.json(await notifications())
 })
 
-api.patch('/notifications', requireOwner, (req, res) => {
+api.patch('/notifications', requireOwner, async (req, res) => {
   const { scope, id } = req.body ?? {}
   if ((scope !== 'one' && scope !== 'through') || !Number.isSafeInteger(id) || id < 1) {
     throw new ApiError(400, 'Invalid notification selection.')
   }
-  res.json(markNotificationsRead(scope, id))
+  res.json(await markNotificationsRead(scope, id))
 })
 
 api.post('/portfolios', requireOwner, async (req, res) => {
@@ -189,7 +200,7 @@ api.post('/portfolios', requireOwner, async (req, res) => {
   const urls = projectUrls(type, req.body?.urls)
   const key = requestKey(req)
   const fingerprint = hash(JSON.stringify({ name, type, urls }))
-  const replay = findCreatedPortfolio(key, fingerprint)
+  const replay = await findCreatedPortfolio(key, fingerprint)
   if (replay) { res.status(201).json(replay); return }
   const controller = new AbortController()
   const cancel = () => controller.abort()
@@ -197,8 +208,8 @@ api.post('/portfolios', requireOwner, async (req, res) => {
   try {
     const pages = await prepareProjectPages(urls, controller.signal)
     if (controller.signal.aborted) return
-    if (!isOwner(req)) throw new ApiError(401, 'Sign in to finish creating this project.')
-    const { created, portfolio, projects } = createImportedPortfolio(name, type, pages, key, fingerprint)
+    if (!(await isOwner(req))) throw new ApiError(401, 'Sign in to finish creating this project.')
+    const { created, portfolio, projects } = await createImportedPortfolio(name, type, pages, key, fingerprint)
     res.status(201).json({ portfolio, projects })
     if (created) void captureImportedThumbnails(pages.map(({ id }) => id))
       .catch((error) => console.warn('Could not finish project thumbnails:', error.message))
@@ -210,12 +221,12 @@ api.post('/portfolios', requireOwner, async (req, res) => {
 api.post('/projects', requireOwner, async (req, res) => {
   const name = field(req.body?.name, limits.project, 'Project name')
   const portfolioId = req.body?.portfolioId === undefined ? undefined : resourceId(req.body.portfolioId)
-  if (portfolioId) requireActivePortfolio(portfolioId)
+  if (portfolioId) await requireActivePortfolio(portfolioId)
   if (req.body?.previewUrl !== undefined) {
     if (req.body.previewId !== undefined) throw new ApiError(400, 'Choose one landing page source.')
     const preview = await prepareImportedPage(field(req.body.previewUrl, 2048, 'Landing page URL'))
-    if (!isOwner(req)) throw new ApiError(401, 'Sign in to finish adding this landing page.')
-    const created = transaction(() => insertImportedPage(name, preview, portfolioId))
+    if (!(await isOwner(req))) throw new ApiError(401, 'Sign in to finish adding this landing page.')
+    const created = await transaction(() => insertImportedPage(name, preview, portfolioId))
     res.status(201).json({ project: created })
     void captureImportedThumbnails([preview.id]).catch((error) => console.warn('Could not finish page thumbnail:', error.message))
     return
@@ -224,76 +235,76 @@ api.post('/projects', requireOwner, async (req, res) => {
   if (!preview) throw new ApiError(400, 'Select a registered preview.')
   let artifact: ReturnType<typeof captureRegisteredBuild>
   try { artifact = captureRegisteredBuild(preview.id) } catch (error) {
-    recordAudit({ actor: 'workspace-owner', role: 'owner', action: 'version.capture_failed', portfolioId, targetId: preview.id })
+    await recordAudit({ actor: 'workspace-owner', role: 'owner', action: 'version.capture_failed', portfolioId, targetId: preview.id })
     throw error
   }
-  const created = transaction(() => {
-    const page = createProject(name, preview.id, portfolioId)
+  const created = await transaction(async () => {
+    const page = await createProject(name, preview.id, portfolioId)
     const actor = { actor: 'workspace-owner', role: 'owner' as const }
-    const versionId = storeDraft(page.id, { name: 'Initial review', author: ownerName, summary: '' }, artifact, actor)
-    activateVersion(page.id, versionId, null, actor)
+    const versionId = await storeDraft(page.id, { name: 'Initial review', author: ownerName, summary: '' }, artifact, actor)
+    await activateVersion(page.id, versionId, null, actor)
     return { pageId: page.id, versionId }
   })
-  res.status(201).json({ project: findProject(created.pageId) })
-  void captureVersionThumbnail(created.versionId)
+  res.status(201).json({ project: await findProject(created.pageId) })
+  void captureVersionThumbnail(created.versionId).catch((error) => console.warn('Could not finish the version thumbnail:', error.message))
 })
 
-api.get('/projects/:projectId/thumbnail', requireOwner, (req, res) => {
-  const image = findProjectThumbnail(resourceId(req.params.projectId))
+api.get('/projects/:projectId/thumbnail', requireOwner, async (req, res) => {
+  const image = await findProjectThumbnail(resourceId(req.params.projectId))
   if (!image) throw new ApiError(404, 'Thumbnail not found.')
   res.type('jpeg').send(Buffer.from(image))
 })
 
-api.patch('/projects/:projectId', requireOwner, (req, res) => {
+api.patch('/projects/:projectId', requireOwner, async (req, res) => {
   const id = resourceId(req.params.projectId)
   const name = field(req.body?.name, limits.project, 'Project name')
-  const project = transaction(() => {
-    const page = requireReviewPage(id)
+  const project = await transaction(async () => {
+    const page = await requireReviewPage(id)
     assertPageWritable(page)
-    const updated = renameProject(id, name)
-    if (page.name !== name) recordAudit({ actor: 'workspace-owner', role: 'owner', action: 'page.renamed', pageId: id, targetId: id })
+    const updated = await renameProject(id, name)
+    if (page.name !== name) await recordAudit({ actor: 'workspace-owner', role: 'owner', action: 'page.renamed', pageId: id, targetId: id })
     return updated
   })
   res.json({ project })
 })
 
-api.delete('/projects/:projectId', requireOwner, (req, res) => {
-  setPageArchived(resourceId(req.params.projectId), true, 'Archived from the project library.')
+api.delete('/projects/:projectId', requireOwner, async (req, res) => {
+  await setPageArchived(resourceId(req.params.projectId), true, 'Archived from the project library.')
   res.sendStatus(204)
 })
 
-function reviewResponse(req: Request, res: Response, projectId: string, viewer: ReviewViewer, requested?: string) {
-  const page = requireReviewPage(projectId)
-  const history = reviewVersions(page, viewer.role === 'owner', requested)
-  const { id, name, preview: source, activeShare, workflow } = requireProject(projectId)
+async function reviewResponse(req: Request, res: Response, projectId: string, viewer: ReviewViewer, requested?: string) {
+  const page = await requireReviewPage(projectId)
+  const history = await reviewVersions(page, viewer.role === 'owner', requested)
+  const { id, name, preview: source, activeShare, workflow } = await requireProject(projectId)
   const { version, round, readOnly } = history
-  const grant = viewer.role === 'guest' ? shareGrant(req, projectId) : null
+  const grant = viewer.role === 'guest' ? await shareGrant(req, projectId) : null
   if (viewer.role === 'guest' && !grant) throw new ApiError(404, 'Review link not available.')
-  const path = version?.available ? previewTicket(req, res, projectId, version.id, grant, viewer.guestHash) : undefined
-  if (version?.legacy && version.id === page.active_version_id) previewTicket(req, res, projectId, version.id, grant, viewer.guestHash, source.id)
+  const path = version?.available ? await previewTicket(req, res, projectId, version.id, grant, viewer.guestHash) : undefined
+  if (version?.legacy && version.id === page.active_version_id) await previewTicket(req, res, projectId, version.id, grant, viewer.guestHash, source.id)
   const preview = path ? { id: version!.id, name: source.name, path, isolated: true }
-    : source.sourceUrl && hasFormPreview(source.id) ? { ...source, embeddedForms: true } : source
+    : source.sourceUrl && await hasFormPreview(source.id) ? { ...source, embeddedForms: true } : source
   const actor = viewerActor(viewer)
   if (grant && version && viewer.guestHash) {
     const accessActor = viewer.google ? actor.actor : 'guest-' + viewer.guestHash
     const action = viewer.google ? 'review.verified_activity' : 'review.link_opened'
-    if (!db.prepare(`SELECT 1 FROM audit_events WHERE page_id = ? AND version_id = ? AND actor = ? AND action = ? AND occurred_at >= ? LIMIT 1`)
+    if (!await db.prepare(`SELECT 1 FROM audit_events WHERE page_id = ? AND version_id = ? AND actor = ? AND action = ? AND occurred_at >= ? LIMIT 1`)
       .get(projectId, version.id, accessActor, action, new Date(Date.now() - 15 * 60_000).toISOString())) {
-      recordAudit({ actor: accessActor, role: 'guest', action, pageId: projectId, versionId: version.id, roundId: round?.id, targetId: projectId })
+      await recordAudit({ actor: accessActor, role: 'guest', action, pageId: projectId, versionId: version.id, roundId: round?.id, targetId: projectId })
     }
   }
-  const counts = version ? feedbackCounts(projectId, version.id) : { mandatoryOpen: 0, optionalOpen: 0 }
+  const counts = version ? await feedbackCounts(projectId, version.id) : { mandatoryOpen: 0, optionalOpen: 0 }
   const submittedAndResolved = round?.state === 'submitted' && counts.mandatoryOpen === 0
   const approvalRound = Boolean(version && version.id === page.active_version_id && (version.available || version.legacy)
     && !page.archived_at && !page.cancelled_at && workflow.status !== 'approved'
     && (round?.state === 'open' || submittedAndResolved))
   const readyForDecision = Boolean(viewer.role === 'guest' && version && approvalRound && counts.mandatoryOpen === 0
-    && (submittedAndResolved || hasResolvedRequests(projectId, version.number)))
+    && (submittedAndResolved || await hasResolvedRequests(projectId, version.number)))
   const canSignoff = Boolean(viewer.role === 'guest' && version?.available && !readOnly
-    && round?.state === 'open' && verifiedApprover(projectId, viewer.google))
+    && round?.state === 'open' && await verifiedApprover(projectId, viewer.google))
   const canRevoke = Boolean(version && version.id === page.active_version_id && version.id !== page.deployed_version_id
     && !page.archived_at && !page.cancelled_at && workflow.status === 'approved'
-    && canRevokeApproval(projectId, version.id, actor, viewer.google))
+    && await canRevokeApproval(projectId, version.id, actor, viewer.google))
   const draftActor = viewer.role === 'owner' ? cookieToken(req)
     : viewer.google && viewer.guestHash ? [viewer.google.subject_hash, viewer.guestHash, grant] : null
   return { ...history, ...counts,
@@ -306,33 +317,33 @@ function reviewResponse(req: Request, res: Response, projectId: string, viewer: 
     canSignoff,
     readyForDecision,
     canRevoke,
-    ...(viewer.role === 'owner' && { changeRequests: db.prepare(`SELECT id,body,created_at AS createdAt,draft_version_id AS draftVersionId
+    ...(viewer.role === 'owner' && { changeRequests: await db.prepare(`SELECT id,body,created_at AS createdAt,draft_version_id AS draftVersionId
       FROM page_change_requests WHERE page_id = ? ORDER BY created_at DESC LIMIT 100`).all(projectId) }),
-    ...(version && { approvalProgress: approvalProgress(version.id), deviceSignoffs: deviceSignoffs(projectId, version.id) }),
+    ...(version && { approvalProgress: await approvalProgress(version.id), deviceSignoffs: await deviceSignoffs(projectId, version.id) }),
     ...(draftActor && version && { draftScope: hash(JSON.stringify(['review-draft', draftActor, version.id])) }),
-    threads: version ? listThreads(projectId, viewer, version.id, readOnly) : [],
+    threads: version ? await listThreads(projectId, viewer, version.id, readOnly) : [],
     ...(viewer.role === 'guest' && googleClientId && { google: { clientId: googleClientId, name: viewer.google?.display_name } }),
   }
 }
 
-api.get('/reviews/:projectId', (req, res) => {
+api.get('/reviews/:projectId', async (req, res) => {
   const projectId = resourceId(req.params.projectId)
-  const viewer = reviewViewer(req, projectId, res)
-  res.json(reviewResponse(req, res, projectId, viewer, req.query.version === undefined ? undefined : resourceId(req.query.version)))
+  const viewer = await reviewViewer(req, projectId, res)
+  res.json(await reviewResponse(req, res, projectId, viewer, req.query.version === undefined ? undefined : resourceId(req.query.version)))
 })
 
-api.post('/reviews/:projectId/approve', guestWriteLimit, (req, res) => {
+api.post('/reviews/:projectId/approve', guestWriteLimit, async (req, res) => {
   const projectId = resourceId(req.params.projectId)
-  const viewer = reviewViewer(req, projectId, res)
+  const viewer = await reviewViewer(req, projectId, res)
   if (viewer.role !== 'guest') throw new ApiError(403, 'Only a client with a valid review link can approve this page.')
   const actor = viewerActor(viewer)
   const acknowledgeOpen = req.body?.acknowledgeOpen === true
-  const result = transaction(() => {
-    const context = currentReview(projectId, expectedVersion(req, true))
-    return idempotent(context, actor, 'approve', requestKey(req, true), { acknowledgeOpen },
+  const result = await transaction(async () => {
+    const context = await currentReview(projectId, expectedVersion(req, true))
+    return await idempotent(context, actor, 'approve', requestKey(req, true), { acknowledgeOpen },
       () => submitApproval(context, actor, viewer.google?.display_name ?? 'Client reviewer', acknowledgeOpen))
   })
-  res.json({ ...result, ...reviewResponse(req, res, projectId, viewer), workflow: projectWorkflow(projectId) })
+  res.json({ ...result, ...await reviewResponse(req, res, projectId, viewer), workflow: await projectWorkflow(projectId) })
 })
 
 function deadlineOptions(req: Request) {
@@ -353,46 +364,46 @@ function deadlineOptions(req: Request) {
 
 const staff = { actor: 'workspace-owner', role: 'owner' as const }
 
-api.post('/reviews/:projectId/versions', requireOwner, (req, res) => {
+api.post('/reviews/:projectId/versions', requireOwner, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
   const name = field(req.body?.name, 100, 'Version name')
   const summary = req.body?.summary === undefined || req.body.summary === '' ? '' : field(req.body.summary, 2000, 'Revision summary')
   const copyVersionId = req.body?.copyVersionId === undefined ? undefined : resourceId(req.body.copyVersionId)
   const previewId = req.body?.previewId
   if (previewId !== undefined && (copyVersionId || !previews.some(({ id }) => id === previewId))) throw new ApiError(400, 'Choose one registered build or a version to restore.')
-  const id = createDraft(pageId, { name, summary, author: ownerName, previewId, copyVersionId }, staff, requestKey(req))
+  const id = await createDraft(pageId, { name, summary, author: ownerName, previewId, copyVersionId }, staff, requestKey(req))
   res.status(201).json({ id })
 })
 
-api.post('/reviews/:projectId/versions/:versionId/activate', requireOwner, (req, res) => {
+api.post('/reviews/:projectId/versions/:versionId/activate', requireOwner, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
   const id = resourceId(req.params.versionId)
   const expectedActive = req.body?.expectedActive === null ? null : resourceId(req.body?.expectedActive)
   const overrideReason = req.body?.overrideReason ? field(req.body.overrideReason, 500, 'Authorization reason') : undefined
   const options = deadlineOptions(req)
-  transaction(() => activateVersion(pageId, id, expectedActive, staff, { ...options, overrideReason }))
+  await transaction(() => activateVersion(pageId, id, expectedActive, staff, { ...options, overrideReason }))
   res.sendStatus(204)
-  void captureVersionThumbnail(id)
+  void captureVersionThumbnail(id).catch((error) => console.warn('Could not finish the version thumbnail:', error.message))
 })
 
-api.patch('/reviews/:projectId/revision-policy', requireOwner, (req, res) => {
+api.patch('/reviews/:projectId/revision-policy', requireOwner, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
   const { revisionLimit, reminderHours = null } = req.body ?? {}
   if ((revisionLimit !== null && (!Number.isInteger(revisionLimit) || revisionLimit < 1 || revisionLimit > 100))
     || (reminderHours !== null && (!Number.isInteger(reminderHours) || reminderHours < 1 || reminderHours > 168))) {
     throw new ApiError(400, 'Choose a revision limit between 1 and 100 and a reminder between 1 and 168 hours.')
   }
-  transaction(() => {
-    const page = requireReviewPage(pageId)
+  await transaction(async () => {
+    const page = await requireReviewPage(pageId)
     assertPageWritable(page)
-    db.prepare('UPDATE projects SET revision_limit = ?, reminder_hours = ? WHERE id = ?').run(revisionLimit, reminderHours, pageId)
-    recordAudit({ ...staff, action: 'page.revision_policy_changed', pageId, targetId: pageId,
+    await db.prepare('UPDATE projects SET revision_limit = ?, reminder_hours = ? WHERE id = ?').run(revisionLimit, reminderHours, pageId)
+    await recordAudit({ ...staff, action: 'page.revision_policy_changed', pageId, targetId: pageId,
       before: { revisionLimit: page.revision_limit, reminderHours: page.reminder_hours }, after: { revisionLimit, reminderHours } })
   })
   res.sendStatus(204)
 })
 
-api.patch('/reviews/:projectId/round', requireOwner, (req, res) => {
+api.patch('/reviews/:projectId/round', requireOwner, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
   const versionId = resourceId(expectedVersion(req))
   const { action } = req.body ?? {}
@@ -400,105 +411,105 @@ api.patch('/reviews/:projectId/round', requireOwner, (req, res) => {
   const reason = field(req.body?.reason, 500, 'Reason')
   const options = deadlineOptions(req)
   if (action === 'deadline' && options.dueAt === undefined) throw new ApiError(400, 'Choose a new deadline or clear the current one.')
-  updateRound(pageId, versionId, staff, { action, reason, ...options })
+  await updateRound(pageId, versionId, staff, { action, reason, ...options })
   res.sendStatus(204)
 })
 
-api.post('/reviews/:projectId/round/submit', guestWriteLimit, (req, res) => {
+api.post('/reviews/:projectId/round/submit', guestWriteLimit, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
-  const viewer = reviewViewer(req, pageId)
+  const viewer = await reviewViewer(req, pageId)
   if (viewer.role !== 'guest') throw new ApiError(403, 'Only an authorized reviewer can submit changes.')
-  transaction(() => {
-    const context = currentReview(pageId, expectedVersion(req))
+  await transaction(async () => {
+    const context = await currentReview(pageId, expectedVersion(req))
     const actor = viewerActor(viewer)
     return idempotent(context, actor, 'submit_round', requestKey(req, true), {}, () => submitRound(context, actor))
   })
-  res.json({ ...reviewResponse(req, res, pageId, viewer), workflow: projectWorkflow(pageId) })
+  res.json({ ...await reviewResponse(req, res, pageId, viewer), workflow: await projectWorkflow(pageId) })
 })
 
-api.post('/reviews/:projectId/approval/revoke', guestWriteLimit, (req, res) => {
+api.post('/reviews/:projectId/approval/revoke', guestWriteLimit, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
-  const viewer = reviewViewer(req, pageId)
+  const viewer = await reviewViewer(req, pageId)
   const reason = field(req.body?.reason, 500, 'Revocation reason')
-  transaction(() => {
-    const context = currentReview(pageId, expectedVersion(req, true))
+  await transaction(async () => {
+    const context = await currentReview(pageId, expectedVersion(req, true))
     const actor = viewerActor(viewer)
-    return idempotent(context, actor, 'revoke_approval', requestKey(req), { reason }, () => {
-      revokeApproval(context, actor, viewer.google, reason)
+    return await idempotent(context, actor, 'revoke_approval', requestKey(req), { reason }, async () => {
+      await revokeApproval(context, actor, viewer.google, reason)
       return { revoked: true }
     })
   })
-  res.json({ ...reviewResponse(req, res, pageId, viewer), workflow: projectWorkflow(pageId) })
+  res.json({ ...await reviewResponse(req, res, pageId, viewer), workflow: await projectWorkflow(pageId) })
 })
 
-api.post('/reviews/:projectId/deployment', requireOwner, (req, res) => {
+api.post('/reviews/:projectId/deployment', requireOwner, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
-  markDeployment(pageId, resourceId(expectedVersion(req)), staff)
+  await markDeployment(pageId, resourceId(expectedVersion(req)), staff)
   res.sendStatus(204)
 })
 
-api.post('/reviews/:projectId/change-requests', guestWriteLimit, (req, res) => {
+api.post('/reviews/:projectId/change-requests', guestWriteLimit, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
-  const viewer = reviewViewer(req, pageId, res)
+  const viewer = await reviewViewer(req, pageId, res)
   const body = field(req.body?.body, limits.message, 'Change request')
-  const result = transaction(() => {
-    const context = currentReview(pageId, expectedVersion(req))
+  const result = await transaction(async () => {
+    const context = await currentReview(pageId, expectedVersion(req))
     const actor = viewerActor(viewer)
-    return idempotent(context, actor, 'post_launch_change', requestKey(req, true), { body },
+    return await idempotent(context, actor, 'post_launch_change', requestKey(req, true), { body },
       () => createChangeRequest(context, actor, reviewAuthor(viewer, context.page.client_name), body))
   })
   res.status(201).json({ id: result.id })
 })
 
 const googlePath = '/reviews/:projectId/identity/google'
-function requireGoogleGuest(req: Request) {
+async function requireGoogleGuest(req: Request) {
   const projectId = resourceId(req.params.projectId)
-  if (reviewRole(req, projectId) !== 'guest' || !googleClientId) {
+  if (await reviewRole(req, projectId) !== 'guest' || !googleClientId) {
     throw new ApiError(404, 'Google sign-in is unavailable for this review.')
   }
   return projectId
 }
 
-api.post(googlePath + '/challenge', guestWriteLimit, (req, res) => {
-  const projectId = requireGoogleGuest(req)
-  res.json({ nonce: issueGoogleNonce(projectId, guestIdentity(req, res)!) })
+api.post(googlePath + '/challenge', guestWriteLimit, async (req, res) => {
+  const projectId = await requireGoogleGuest(req)
+  res.json({ nonce: await issueGoogleNonce(projectId, guestIdentity(req, res)!) })
 })
 
 api.post(googlePath, guestWriteLimit, async (req, res) => {
-  const projectId = requireGoogleGuest(req)
+  const projectId = await requireGoogleGuest(req)
   const guest = guestIdentity(req)
   if (!guest) throw new ApiError(400, 'Reopen Google sign-in and try again.')
   const identity = await verifyGoogleCredential(req.body?.credential)
-  requireGoogleGuest(req)
-  connectGoogleGuest(req, res, projectId, guest, identity)
-  res.json({ name: identity.name, threads: listThreads(projectId, {
+  await requireGoogleGuest(req)
+  await connectGoogleGuest(req, res, projectId, guest, identity)
+  res.json({ name: identity.name, threads: await listThreads(projectId, {
     role: 'guest', guestHash: guest, google: { subject_hash: identity.subject, display_name: identity.name },
   }) })
 })
 
-api.delete(googlePath, guestWriteLimit, (req, res) => {
-  const projectId = requireGoogleGuest(req)
-  disconnectGoogleGuest(req, res)
-  res.json({ threads: listThreads(projectId, { role: 'guest', guestHash: guestIdentity(req) }) })
+api.delete(googlePath, guestWriteLimit, async (req, res) => {
+  const projectId = await requireGoogleGuest(req)
+  await disconnectGoogleGuest(req, res)
+  res.json({ threads: await listThreads(projectId, { role: 'guest', guestHash: guestIdentity(req) }) })
 })
 
-api.get('/reviews/:projectId/attachments/:attachmentId', (req, res) => {
+api.get('/reviews/:projectId/attachments/:attachmentId', async (req, res) => {
   const projectId = resourceId(req.params.projectId)
-  reviewRole(req, projectId)
-  const file = findAttachment(projectId, resourceId(req.params.attachmentId))
+  await reviewRole(req, projectId)
+  const file = await findAttachment(projectId, resourceId(req.params.attachmentId))
   if (!file) throw new ApiError(404, 'Attachment not found in this project.')
-  res.attachment(file.name).type('application/octet-stream').send(Buffer.from(file.content))
+  await sendContent(res.attachment(file.name).type('application/octet-stream'), Buffer.from(file.content))
 })
 
-const readReviewCommentFiles: RequestHandler = (req, res, next) => {
-  reviewRole(req, resourceId(req.params.projectId))
+const readReviewCommentFiles: RequestHandler = async (req, res, next) => {
+  await reviewRole(req, resourceId(req.params.projectId))
   readCommentFiles(req, res, next)
 }
 
-api.post('/reviews/:projectId/comments', guestWriteLimit, readReviewCommentFiles, (req, res) => {
+api.post('/reviews/:projectId/comments', guestWriteLimit, readReviewCommentFiles, async (req, res) => {
   const projectId = resourceId(req.params.projectId)
-  const viewer = reviewViewer(req, projectId, res)
-  requireProject(projectId)
+  const viewer = await reviewViewer(req, projectId, res)
+  await requireProject(projectId)
   const files = uploadedAttachments(req)
   const body = commentBody(req.body?.body)
   if (!body) throw new ApiError(400, 'Write a comment before saving.')
@@ -508,39 +519,39 @@ api.post('/reviews/:projectId/comments', guestWriteLimit, readReviewCommentFiles
     throw new ApiError(400, 'Invalid change request.')
   }
   const requestsChange = viewer.role === 'guest' && requestChange !== false && requestChange !== 'false'
-  const id = addComment(projectId, viewer, body, anchor, files, requestsChange, {
+  const id = await addComment(projectId, viewer, body, anchor, files, requestsChange, {
     versionId: expectedVersion(req), key: requestKey(req), context: contextFrom(jsonField(req.body?.context, 'Preview context', req)),
     correctionFor: req.body?.correctionFor === undefined ? undefined : resourceId(req.body.correctionFor),
   })
-  res.status(201).json({ id, threads: listThreads(projectId, viewer), workflow: projectWorkflow(projectId) })
+  res.status(201).json({ id, threads: await listThreads(projectId, viewer), workflow: await projectWorkflow(projectId) })
 })
 
-api.post('/reviews/:projectId/comments/:commentId/replies', guestWriteLimit, (req, res) => {
+api.post('/reviews/:projectId/comments/:commentId/replies', guestWriteLimit, async (req, res) => {
   const projectId = resourceId(req.params.projectId)
   const commentId = resourceId(req.params.commentId)
-  const viewer = reviewViewer(req, projectId, res)
+  const viewer = await reviewViewer(req, projectId, res)
   const body = field(req.body?.body, limits.message, 'Reply')
-  if (!addReply(projectId, commentId, viewer, body, expectedVersion(req))) {
+  if (!(await addReply(projectId, commentId, viewer, body, expectedVersion(req)))) {
     throw new ApiError(404, 'Comment not found in this project.')
   }
-  res.status(201).json({ threads: listThreads(projectId, viewer) })
+  res.status(201).json({ threads: await listThreads(projectId, viewer) })
 })
 
-api.patch('/reviews/:projectId/comments/:commentId', (req, res) => {
+api.patch('/reviews/:projectId/comments/:commentId', async (req, res) => {
   const projectId = resourceId(req.params.projectId)
   const commentId = resourceId(req.params.commentId)
-  const viewer = reviewViewer(req, projectId)
+  const viewer = await reviewViewer(req, projectId)
   if (viewer.role !== 'owner') throw new ApiError(403, 'Only the owner can change the status.')
   const status = req.body?.status
   if (status !== 'open' && status !== 'resolved') throw new ApiError(400, 'Invalid comment status.')
-  if (!setCommentStatus(projectId, commentId, status, viewer, expectedVersion(req))) throw new ApiError(404, 'Comment not found in this project.')
-  res.json({ threads: listThreads(projectId, viewer), workflow: projectWorkflow(projectId) })
+  if (!(await setCommentStatus(projectId, commentId, status, viewer, expectedVersion(req)))) throw new ApiError(404, 'Comment not found in this project.')
+  res.json({ threads: await listThreads(projectId, viewer), workflow: await projectWorkflow(projectId) })
 })
 
 const commentPath = '/reviews/:projectId/comments/:commentId'
 const replyPath = commentPath + '/replies/:replyId'
 
-api.patch(commentPath + '/anchor', requireOwner, (req, res) => {
+api.patch(commentPath + '/anchor', requireOwner, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
   const commentId = resourceId(req.params.commentId)
   const anchor = anchorFrom(req.body?.anchor)
@@ -548,36 +559,36 @@ api.patch(commentPath + '/anchor', requireOwner, (req, res) => {
   const anchorContext = contextFrom(req.body?.context)
   const encodedAnchor = JSON.stringify(anchor)
   const encodedContext = anchorContext ? JSON.stringify(anchorContext) : null
-  transaction(() => {
-    const context = currentReview(pageId, expectedVersion(req))
-    const local = db.prepare(`UPDATE comments SET reattached_anchor_json = ?, reattached_context_json = ?
+  await transaction(async () => {
+    const context = await currentReview(pageId, expectedVersion(req))
+    const local = await db.prepare(`UPDATE comments SET reattached_anchor_json = ?, reattached_context_json = ?
       WHERE id = ? AND version_id = ? AND deleted_at IS NULL AND element_id IS NOT NULL`)
       .run(encodedAnchor, encodedContext, commentId, context.version.id)
-    const changes = local.changes || db.prepare(`UPDATE version_feedback SET anchor_json = ?, anchor_context_json = ?
+    const changes = local.changes || (await db.prepare(`UPDATE version_feedback SET anchor_json = ?, anchor_context_json = ?
       WHERE version_id = ? AND comment_id = ? AND EXISTS (
         SELECT 1 FROM comments WHERE id = ? AND element_id IS NOT NULL AND deleted_at IS NULL
-      )`).run(encodedAnchor, encodedContext, context.version.id, commentId, commentId).changes
+      )`).run(encodedAnchor, encodedContext, context.version.id, commentId, commentId)).changes
     if (!changes) throw new ApiError(404, 'An anchored comment was not found on this version.')
-    auditReview(context, staff, 'comment.reattached', commentId)
+    await auditReview(context, staff, 'comment.reattached', commentId)
   })
-  res.json({ threads: listThreads(pageId, { role: 'owner', guestHash: null }) })
+  res.json({ threads: await listThreads(pageId, { role: 'owner', guestHash: null }) })
 })
 
-api.patch(commentPath + '/scope', requireOwner, (req, res) => {
+api.patch(commentPath + '/scope', requireOwner, async (req, res) => {
   const pageId = resourceId(req.params.projectId)
   const commentId = resourceId(req.params.commentId)
   const { scope } = req.body ?? {}
   if (!['in_scope','out_of_scope','clarification',null].includes(scope)) throw new ApiError(400, 'Choose a valid revision scope.')
-  transaction(() => {
-    const context = currentReview(pageId, expectedVersion(req))
-    const carried = db.prepare('SELECT scope FROM version_feedback WHERE version_id = ? AND comment_id = ?').get(context.version.id, commentId)
-    const found = carried ?? db.prepare('SELECT scope FROM comments WHERE version_id = ? AND id = ? AND deleted_at IS NULL').get(context.version.id, commentId)
+  await transaction(async () => {
+    const context = await currentReview(pageId, expectedVersion(req))
+    const carried = await db.prepare('SELECT scope FROM version_feedback WHERE version_id = ? AND comment_id = ?').get(context.version.id, commentId)
+    const found = carried ?? await db.prepare('SELECT scope FROM comments WHERE version_id = ? AND id = ? AND deleted_at IS NULL').get(context.version.id, commentId)
     if (!found) throw new ApiError(404, 'Comment was not found on this version.')
-    if (carried) db.prepare('UPDATE version_feedback SET scope = ? WHERE version_id = ? AND comment_id = ?').run(scope, context.version.id, commentId)
-    else db.prepare('UPDATE comments SET scope = ? WHERE id = ?').run(scope, commentId)
-    auditReview(context, staff, 'comment.scope_changed', commentId, { before: { scope: found.scope as string | null }, after: { scope } })
+    if (carried) await db.prepare('UPDATE version_feedback SET scope = ? WHERE version_id = ? AND comment_id = ?').run(scope, context.version.id, commentId)
+    else await db.prepare('UPDATE comments SET scope = ? WHERE id = ?').run(scope, commentId)
+    await auditReview(context, staff, 'comment.scope_changed', commentId, { before: { scope: found.scope as string | null }, after: { scope } })
   })
-  res.json({ threads: listThreads(pageId, { role: 'owner', guestHash: null }) })
+  res.json({ threads: await listThreads(pageId, { role: 'owner', guestHash: null }) })
 })
 
 function removedAttachmentIds(req: Request) {
@@ -589,11 +600,11 @@ function removedAttachmentIds(req: Request) {
   return [...new Set(ids.map(resourceId))]
 }
 
-const manageMessage: RequestHandler = (req, res) => {
+const manageMessage: RequestHandler = async (req, res) => {
   const projectId = resourceId(req.params.projectId)
   const commentId = resourceId(req.params.commentId)
   const replyId = req.params.replyId ? resourceId(req.params.replyId) : null
-  const viewer = reviewViewer(req, projectId)
+  const viewer = await reviewViewer(req, projectId)
   const label = replyId ? 'Reply' : 'Comment'
   const change = req.method === 'DELETE'
     ? { type: 'delete' as const }
@@ -601,12 +612,12 @@ const manageMessage: RequestHandler = (req, res) => {
       ? { type: 'edit' as const, body: field(req.body?.body, limits.message, label) }
       : { type: 'edit' as const, body: commentBody(req.body?.body),
         attachments: { additions: uploadedAttachments(req), removeIds: removedAttachmentIds(req) } }
-  const result = changeMessage(projectId, commentId, replyId, viewer, change, expectedVersion(req))
+  const result = await changeMessage(projectId, commentId, replyId, viewer, change, expectedVersion(req))
   if (result === 'missing') throw new ApiError(404, label + ' not found in this project.')
   if (result === 'forbidden') {
     throw new ApiError(403, change.type === 'edit' ? 'You can only edit your own feedback.' : 'You cannot delete this feedback.')
   }
-  res.json({ threads: listThreads(projectId, viewer), workflow: projectWorkflow(projectId) })
+  res.json({ threads: await listThreads(projectId, viewer), workflow: await projectWorkflow(projectId) })
 }
 
 api.patch(commentPath + '/text', guestWriteLimit, readReviewCommentFiles, manageMessage)

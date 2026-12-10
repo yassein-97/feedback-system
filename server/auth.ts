@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { Request, Response } from 'express'
-import { db } from './database.ts'
+import { db, transaction } from './database.ts'
 import { ownerEmail, passwordHash, production } from './config.ts'
 
 const deriveKey = promisify(scrypt)
@@ -36,29 +36,32 @@ export function cookieToken(req: Request, name = cookieName) {
   return token && tokenPattern.test(token) ? token : null
 }
 
-export function isOwner(req: Request) {
+export async function isOwner(req: Request) {
   const token = cookieToken(req)
-  return Boolean(token && isOwnerSessionHash(hash(token)))
+  return Boolean(token && await isOwnerSessionHash(hash(token)))
 }
 
-export function isOwnerSessionHash(tokenHash: string) {
-  return Boolean(db.prepare(
+export async function isOwnerSessionHash(tokenHash: string) {
+  return Boolean(await db.prepare(
     'SELECT 1 FROM owner_sessions WHERE token_hash = ? AND account_key = ? AND expires_at > ?',
   ).get(tokenHash, accountKey, Date.now()))
 }
 
-export function closeSession(req: Request, res: Response) {
+export async function closeSession(req: Request, res: Response) {
   const token = cookieToken(req)
-  if (token) db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?').run(hash(token))
+  if (token) await db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?').run(hash(token))
   res.clearCookie(cookieName, cookieOptions)
 }
 
-export function openSession(req: Request, res: Response) {
+export async function openSession(req: Request, res: Response) {
   const previous = cookieToken(req)
-  if (previous) db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?').run(hash(previous))
-  db.prepare('DELETE FROM owner_sessions WHERE expires_at <= ? OR account_key != ?').run(Date.now(), accountKey)
   const token = newToken()
-  db.prepare('INSERT INTO owner_sessions VALUES (?, ?, ?)').run(hash(token), accountKey, Date.now() + sessionAge)
+  const now = Date.now()
+  await transaction(async () => {
+    if (previous) await db.prepare('DELETE FROM owner_sessions WHERE token_hash = ?').run(hash(previous))
+    await db.prepare('DELETE FROM owner_sessions WHERE expires_at <= ? OR account_key != ?').run(now, accountKey)
+    await db.prepare('INSERT INTO owner_sessions VALUES (?, ?, ?)').run(hash(token), accountKey, now + sessionAge)
+  })
   res.cookie(cookieName, token, { ...cookieOptions, maxAge: sessionAge })
 }
 

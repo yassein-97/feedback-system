@@ -18,6 +18,7 @@ dist-ssr
 *.sqlite
 *.sqlite-*
 /.vercel/
+/generated/
 
 # Editor directories and files
 .vscode/*

@@ -1,4 +1,6 @@
 export const attachmentLimits = { count: 3, bytes: 5 * 1024 * 1024 }
+// Leave room for the comment fields and multipart headers within the request limit.
+export const vercelUploadLimits = { requestBytes: 4_000_000, fileBytes: 3_800_000 }
 
 export const attachmentTypes = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',

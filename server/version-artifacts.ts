@@ -145,21 +145,22 @@ function validateAssets(files: ArtifactFile[], previewId: string) {
   }
 }
 
-export function storeArtifact(artifact: Artifact, at: string) {
-  if (!db.prepare('INSERT OR IGNORE INTO review_artifacts VALUES (?, ?)').run(artifact.id, at).changes) return
-  const insert = db.prepare('INSERT INTO review_artifact_files VALUES (?, ?, ?, ?)')
-  for (const file of artifact.files) insert.run(artifact.id, file.path, file.type, file.content)
+export async function storeArtifact(artifact: Artifact, at: string) {
+  const { changes } = await db.prepare('INSERT OR IGNORE INTO review_artifacts VALUES (?, ?)').run(artifact.id, at)
+  if (!changes) return
+  await db.batch('INSERT INTO review_artifact_files VALUES (?, ?, ?, ?)',
+    artifact.files.map((file) => [artifact.id, file.path, file.type, file.content]))
 }
 
-export function versionFile(versionId: string, path: string) {
-  return db.prepare(`SELECT f.media_type, f.content FROM page_versions v
+export async function versionFile(versionId: string, path: string) {
+  return (await db.prepare(`SELECT f.media_type, f.content FROM page_versions v
     JOIN review_artifact_files f ON f.artifact_id = v.artifact_id WHERE v.id = ? AND f.path = ?`)
-    .get(versionId, path || 'index.html') as { media_type: string; content: Uint8Array } | undefined
+    .get(versionId, path || 'index.html')) as { media_type: string; content: Uint8Array } | undefined
 }
 
-export function versionPreviewFile(versionId: string, path: string) {
+export async function versionPreviewFile(versionId: string, path: string) {
   if (path !== runtimeBridgeName) return versionFile(versionId, path)
-  const captured = versionFile(versionId, bridgeName)
+  const captured = await versionFile(versionId, bridgeName)
   if (!captured) return
   try {
     return { ...captured, content: readFileSync(reviewBridgeFile) }

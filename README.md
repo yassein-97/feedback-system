@@ -116,16 +116,16 @@ git push -u origin main
 
 Git ignores `.env`, local SQLite files, `data/`, `node_modules/`, `dist/`, and Vercel CLI state. Commit `.env.example` and `package-lock.json` so a fresh checkout has the configuration template and the locked dependencies.
 
-## Deploy the frontend on Vercel
+## Deploy on Vercel
 
-Vercel publishes the Vite frontend. An HTTPS Node.js host runs Express and stores projects, comments, sessions, and attachments in SQLite. Vercel forwards `/api` and `/previews` to that server under the frontend domain, so cookies and embedded reviews share the workspace origin. For lasting storage, use a persistent volume on the Express host. [Vercel filesystem support](https://vercel.com/docs/functions/runtimes#file-system-support) [Vercel external rewrites](https://vercel.com/docs/routing/rewrites#rewrites-to-external-origins)
+Vercel serves the Vite build and runs Express as a Node Function under the same domain. Turso Cloud supplies the hosted SQLite-compatible database. Vercel Hobby and Turso Free are available for a personal trial within their included quotas. [Vercel Hobby](https://vercel.com/docs/plans/hobby) [Turso Free](https://turso.tech/pricing)
 
-For a free personal trial, use Render Free for Express and Vercel Hobby for the frontend. The Render Blueprint stores SQLite in temporary storage, so projects and comments reset when the service sleeps, restarts, or redeploys. Supply the owner settings and the intended Vercel production URL as `APP_ORIGIN`. Copy the service's HTTPS origin after `/api/health` responds successfully. [Deploy the free trial to Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fyassein-97%2Ffeedback-system) [Render Free limits](https://render.com/docs/free) [Vercel Hobby](https://vercel.com/docs/plans/hobby)
+1. Import the GitHub repository root in Vercel with the **Vite** preset and Node.js 24.x. Use the repository's build settings. Vercel runs `npm run build && npm run db:migrate` and serves `dist`.
+2. Use **Storage** in the Vercel project to add the **Turso** integration and connect a new Free database to **Production**. Confirm `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` are available to that environment. Connect a separate database for **Preview** deployments. Each deployment applies any missing SQL migrations to its configured database. [Turso on Vercel Marketplace](https://vercel.com/marketplace/tursocloud/database)
+3. Add `OWNER_EMAIL` and `OWNER_PASSWORD_HASH` in **Environment Variables**. Generate the hash locally with `npm run hash-password`. Add `OWNER_NAME` and `GOOGLE_CLIENT_ID` if needed. Add `APP_ORIGIN` with the exact public URL if you use a custom domain. Otherwise, the app uses Vercel's production domain and each preview deployment's own domain.
+4. Deploy, open `/api/health` on the app domain, sign in, and create a test project. Open its share link in another browser session, post a comment, and check that the comment survives a redeploy with the same database.
 
-1. Deploy Express from the same Git revision using [the server setup below](#deploy-one-server). Give it an HTTPS origin such as `https://rmc-api.example.com` and set its `APP_ORIGIN` to the exact public Vercel workspace origin, such as `https://your-project.vercel.app`. Set `OWNER_EMAIL`, `OWNER_PASSWORD_HASH`, and `STORAGE_DIR` on the Express host. If Vercel assigns a different domain, update `APP_ORIGIN` on Express and restart it.
-2. In Vercel, import the GitHub repository with its root directory as the project root. The repository config selects Vite, `npm ci`, `npm run build`, and `dist`. `package.json` selects Node.js 24.x.
-3. Add `RMC_BACKEND_ORIGIN` to the Vercel **Production** environment, with the HTTPS origin of Express and no path. If you set `PREVIEW_IMPORT_ORIGINS` or `GOOGLE_CLIENT_ID` on Express, use the same values on Vercel so its frontend security policy allows the configured frames and Google sign-in. For an authenticated Vercel **Preview** environment, give it its own backend and stable frontend domain configured as that backend's `APP_ORIGIN`.
-4. Deploy. Open `/api/health` on the Vercel domain, sign in, and open a shared review by its direct URL. Check that the preview loads, then post feedback with an attachment to verify the proxy and storage.
+The Vercel trial uses placeholder thumbnails and accepts up to 3.8 MB of image files per upload within the 4 MB request budget. A fresh Turso database starts empty. Local development uses its existing SQLite file when the Turso variables are unset. [Vercel Function limits](https://vercel.com/docs/functions/limitations#request-body-size)
 
 ## Deploy one server
 

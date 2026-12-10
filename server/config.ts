@@ -4,11 +4,14 @@ import type { Preview } from '../shared/review.ts'
 import { readPreviewImportOrigins } from '../shared/workspace-policy.ts'
 
 export const production = process.env.NODE_ENV === 'production'
-export const reviewBridgeFile = resolve((!production && process.env.RMC_DEV_BRIDGE_FILE) || 'dist/review-bridge.js')
-export const origin = new URL(process.env.APP_ORIGIN || 'http://localhost:5173').origin
+export const vercel = process.env.VERCEL === '1'
+const bridgeDirectory = vercel ? 'generated' : 'dist'
+export const reviewBridgeFile = resolve((!production && process.env.RMC_DEV_BRIDGE_FILE) || `${bridgeDirectory}/review-bridge.js`)
+const vercelDomain = process.env.VERCEL_ENV === 'preview' ? process.env.VERCEL_URL
+  : process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL
+export const origin = new URL(process.env.APP_ORIGIN || (vercel && vercelDomain ? 'https://' + vercelDomain : 'http://localhost:5173')).origin
 export const port = Number(process.env.API_PORT || 3001)
 export const host = process.env.API_HOST || '127.0.0.1'
-export const storage = resolve(process.env.STORAGE_DIR || 'data')
 export const previewsDir = resolve(process.env.PREVIEWS_DIR || 'previews')
 export const importOrigins = readPreviewImportOrigins(process.env.PREVIEW_IMPORT_ORIGINS)
 export const isImportOrigin = (value: string) => importOrigins === null || importOrigins.includes(value)

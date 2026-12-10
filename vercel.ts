@@ -1,14 +1,8 @@
 import { readPreviewImportOrigins, workspaceContentSecurityPolicy, workspaceDocumentHeaders } from './shared/workspace-policy.ts'
 
-const backendValue = process.env.RMC_BACKEND_ORIGIN?.trim()
-const backend = backendValue ? URL.parse(backendValue) : null
-if (backend?.protocol !== 'https:' || backend.username || backend.password || backend.pathname !== '/' || backend.search || backend.hash) {
-  throw new Error('Set RMC_BACKEND_ORIGIN in Vercel to the Express server HTTPS origin. See the README for setup.')
-}
-
-const proxyRoutes = ['/api', '/previews'].flatMap((prefix) => [
-  { source: prefix, destination: backend.origin + prefix },
-  { source: prefix + '/:path(.*)', destination: backend.origin + prefix + '/:path' },
+const functionRoutes = ['/api', '/previews'].flatMap((prefix) => [
+  { source: prefix, destination: '/api/rmc?__rmc_path=' + prefix },
+  { source: prefix + '/(.*)', destination: '/api/rmc?__rmc_path=' + prefix + '/$1' },
 ])
 const workspaceRoutes = ['/analytics', '/review/:projectId', '/project/:portfolioId', '/client-projects']
   .flatMap((path) => [path, path + '/'])
@@ -24,14 +18,17 @@ const documentHeaders = Object.entries({
 export const config = {
   framework: 'vite',
   installCommand: 'npm ci',
-  buildCommand: 'npm run build',
+  buildCommand: 'npm run build && npm run db:migrate',
+  build: { env: { NODEJS_HELPERS: '0' } },
   outputDirectory: 'dist',
+  functions: {
+    'api/rmc.ts': { includeFiles: '{previews/**,server/migrations/*.sql,generated/review-bridge.js}' },
+  },
   rewrites: [
-    ...proxyRoutes,
+    ...functionRoutes,
     ...workspaceRoutes.map((source) => ({ source, destination: '/index.html' })),
   ],
   headers: [
-    ...proxyRoutes.map(({ source }) => ({ source, headers: [{ key: 'x-vercel-enable-rewrite-caching', value: '0' }] })),
     ...['/', '/index.html', ...workspaceRoutes, '/review-bridge.js'].map((source) => ({ source, headers: documentHeaders })),
   ],
 }

@@ -8,13 +8,13 @@ import { ownerName, previewsDir } from './config.ts'
 import { createProject, db, findProject, findProjectThumbnail, insertImportedPage, transaction } from './database.ts'
 import type { ImportedPreview } from './database.ts'
 import { ApiError } from './http.ts'
-import { activePortfolioShare, canUsePortfolioShare, clientProjectIds, revokePageShares, revokePortfolioShares } from './review-access.ts'
+import { activePortfolioShare, canUsePortfolioShare, clientProjectIds, revokePageShares, revokePortfolioPageShares, revokePortfolioShares } from './review-access.ts'
 import type { Portfolio, PortfolioPage, PortfolioReview, ProjectType } from '../shared/portfolio.ts'
 
 type PortfolioRow = { id: string; name: string; client_name: string | null; created_at: string; cancelled_at: string | null; project_type: ProjectType }
 
-const ownerOnly: RequestHandler = (req, _res, next) => {
-  if (req.get('Authorization') !== undefined || !isOwner(req)) throw new ApiError(403, 'Only staff can manage projects.')
+const ownerOnly: RequestHandler = async (req, _res, next) => {
+  if (req.get('Authorization') !== undefined || !await isOwner(req)) throw new ApiError(403, 'Only staff can manage projects.')
   next()
 }
 
@@ -32,127 +32,126 @@ function textField(value: unknown, label: string, max = 100) {
   return value.trim()
 }
 
-function findPortfolio(id: string) {
-  return db.prepare('SELECT * FROM portfolios WHERE id = ?').get(id) as PortfolioRow | undefined
+async function findPortfolio(id: string) {
+  return await db.prepare('SELECT * FROM portfolios WHERE id = ?').get(id) as PortfolioRow | undefined
 }
 
-export function requireActivePortfolio(id: string) {
-  const row = findPortfolio(id)
+export async function requireActivePortfolio(id: string) {
+  const row = await findPortfolio(id)
   if (!row) throw new ApiError(404, 'Project not found.')
   if (row.cancelled_at) throw new ApiError(409, 'This project has been cancelled.')
   return row
 }
 
-function portfolioFrom(row: PortfolioRow): Portfolio {
+async function portfolioFrom(row: PortfolioRow): Promise<Portfolio> {
   return { id: row.id, name: row.name, clientName: row.client_name, createdAt: row.created_at,
-    cancelledAt: row.cancelled_at, activeShare: !row.cancelled_at && activePortfolioShare(row.id), type: row.project_type }
+    cancelledAt: row.cancelled_at, activeShare: !row.cancelled_at && await activePortfolioShare(row.id), type: row.project_type }
 }
 
-export function findCreatedPortfolio(key: string | undefined, fingerprint: string) {
+export async function findCreatedPortfolio(key: string | undefined, fingerprint: string) {
   if (!key) return
-  const row = db.prepare('SELECT fingerprint, portfolio_id, page_ids FROM portfolio_creation_requests WHERE request_key = ?').get(key)
+  const row = await db.prepare('SELECT fingerprint, portfolio_id, page_ids FROM portfolio_creation_requests WHERE request_key = ?').get(key)
   if (!row) return
   if (row.fingerprint !== fingerprint) throw new ApiError(409, 'This project request was already used with different details.')
-  const portfolio = portfolioFrom(findPortfolio(row.portfolio_id as string)!)
-  const projects = (JSON.parse(row.page_ids as string) as string[]).map(findProject).filter((page) => page !== undefined)
-  return { portfolio, projects }
+  const portfolio = await portfolioFrom((await findPortfolio(row.portfolio_id as string))!)
+  const projects = await Promise.all((JSON.parse(row.page_ids as string) as string[]).map(findProject))
+  return { portfolio, projects: projects.filter((page) => page !== undefined) }
 }
 
 export function createImportedPortfolio(name: string, type: ProjectType, pages: ImportedPreview[], key: string | undefined, fingerprint: string) {
-  return transaction(() => {
-    const previous = findCreatedPortfolio(key, fingerprint)
+  return transaction(async () => {
+    const previous = await findCreatedPortfolio(key, fingerprint)
     if (previous) return { ...previous, created: false }
     const id = randomUUID()
-    db.prepare('INSERT INTO portfolios (id, name, created_at, project_type) VALUES (?, ?, ?, ?)')
+    await db.prepare('INSERT INTO portfolios (id, name, created_at, project_type) VALUES (?, ?, ?, ?)')
       .run(id, name, new Date().toISOString(), type)
     const usedNames = new Set<string>()
-    const projects = pages.map((page, index) => {
+    const projects = []
+    for (const [index, page] of pages.entries()) {
       let pageName = type === 'single' ? name : page.name
       if (usedNames.has(pageName.toLowerCase())) pageName = `${pageName.slice(0, 92)} (${index + 1})`
       usedNames.add(pageName.toLowerCase())
-      return insertImportedPage(pageName, page, id)
-    })
-    if (key) db.prepare('INSERT INTO portfolio_creation_requests VALUES (?, ?, ?, ?)')
+      projects.push(await insertImportedPage(pageName, page, id))
+    }
+    if (key) await db.prepare('INSERT INTO portfolio_creation_requests VALUES (?, ?, ?, ?)')
       .run(key, fingerprint, id, JSON.stringify(projects.map(({ id }) => id)))
-    recordAudit({ actor: 'workspace-owner', role: 'owner', portfolioId: id, action: 'project.created', targetId: id,
+    await recordAudit({ actor: 'workspace-owner', role: 'owner', portfolioId: id, action: 'project.created', targetId: id,
       after: { type, pageCount: projects.length } })
-    return { portfolio: portfolioFrom(findPortfolio(id)!), projects, created: true }
+    return { portfolio: await portfolioFrom((await findPortfolio(id))!), projects, created: true }
   })
 }
 
-export function listPortfolios() {
-  const rows = db.prepare('SELECT * FROM portfolios ORDER BY name COLLATE NOCASE, id').all() as PortfolioRow[]
-  return rows.map(portfolioFrom)
+export async function listPortfolios() {
+  const rows = await db.prepare('SELECT * FROM portfolios ORDER BY name COLLATE NOCASE, id').all() as PortfolioRow[]
+  return Promise.all(rows.map(portfolioFrom))
 }
 
-function requirePage(id: string) {
-  const page = findProject(id)
+async function requirePage(id: string) {
+  const page = await findProject(id)
   if (!page) throw new ApiError(404, 'Landing page not found.')
-  requireActivePortfolio(page.portfolioId)
+  await requireActivePortfolio(page.portfolioId)
   return page
 }
 
 export function setPageArchived(id: string, archived: boolean, reason: string) {
-  return transaction(() => {
-    const page = requirePage(id)
+  return transaction(async () => {
+    const page = await requirePage(id)
     if (Boolean(page.archivedAt) === archived) return page
     const now = new Date().toISOString()
-    db.prepare('UPDATE projects SET archived_at = ? WHERE id = ?').run(archived ? now : null, id)
-    if (archived) revokePageShares(id, now)
-    recordAudit({ actor: ownerName, role: 'owner', portfolioId: page.portfolioId, pageId: id,
+    await db.prepare('UPDATE projects SET archived_at = ? WHERE id = ?').run(archived ? now : null, id)
+    if (archived) await revokePageShares(id, now)
+    await recordAudit({ actor: ownerName, role: 'owner', portfolioId: page.portfolioId, pageId: id,
       action: archived ? 'page_archived' : 'page_restored', targetId: id,
       before: { archivedAt: page.archivedAt }, after: { archivedAt: archived ? now : null, reason } })
-    return findProject(id)!
+    return (await findProject(id))!
   })
 }
 
 function deletePage(id: string) {
-  transaction(() => {
+  return transaction(async () => {
     // Retain the review and its immutable history while removing all page access.
-    const page = db.prepare('SELECT portfolio_id, deleted_at FROM projects WHERE id = ?').get(id)
+    const page = await db.prepare('SELECT portfolio_id, deleted_at FROM projects WHERE id = ?').get(id)
     if (!page) throw new ApiError(404, 'Landing page not found.')
     if (page.deleted_at) return
     const portfolioId = page.portfolio_id as string
-    requireActivePortfolio(portfolioId)
+    await requireActivePortfolio(portfolioId)
     const deletedAt = new Date().toISOString()
-    db.prepare('UPDATE projects SET deleted_at = ? WHERE id = ?').run(deletedAt, id)
-    revokePageShares(id, deletedAt)
-    db.prepare('DELETE FROM preview_sessions WHERE page_id = ?').run(id)
-    recordAudit({ actor: ownerName, role: 'owner', portfolioId, pageId: id,
+    await db.prepare('UPDATE projects SET deleted_at = ? WHERE id = ?').run(deletedAt, id)
+    await revokePageShares(id, deletedAt)
+    await db.prepare('DELETE FROM preview_sessions WHERE page_id = ?').run(id)
+    await recordAudit({ actor: ownerName, role: 'owner', portfolioId, pageId: id,
       action: 'page_deleted', targetId: id, before: { deletedAt: null }, after: { deletedAt } })
   })
 }
 
 export function cancelPortfolio(id: string, reason: string) {
-  return transaction(() => {
-    const portfolio = findPortfolio(id)
+  return transaction(async () => {
+    const portfolio = await findPortfolio(id)
     if (!portfolio) throw new ApiError(404, 'Project not found.')
     if (portfolio.cancelled_at) return portfolioFrom(portfolio)
     const at = new Date().toISOString()
-    db.prepare('UPDATE portfolios SET cancelled_at = ? WHERE id = ?').run(at, id)
-    revokePortfolioShares(id, at)
-    for (const page of db.prepare('SELECT id FROM projects WHERE portfolio_id = ?').all(id)) {
-      revokePageShares(page.id as string, at)
-    }
-    recordAudit({ actor: ownerName, role: 'owner', portfolioId: id, action: 'project_cancelled', targetId: id,
+    await db.prepare('UPDATE portfolios SET cancelled_at = ? WHERE id = ?').run(at, id)
+    await revokePortfolioShares(id, at)
+    await revokePortfolioPageShares(id, at)
+    await recordAudit({ actor: ownerName, role: 'owner', portfolioId: id, action: 'project_cancelled', targetId: id,
       before: { cancelledAt: null }, after: { cancelledAt: at, reason } })
     return portfolioFrom({ ...portfolio, cancelled_at: at })
   })
 }
 
 function duplicatePage(id: string, name: string) {
-  return transaction(() => {
-    const source = requirePage(id)
-    const page = createProject(name, source.preview.id, source.portfolioId)
-    recordAudit({ actor: ownerName, role: 'owner', portfolioId: source.portfolioId, pageId: page.id,
+  return transaction(async () => {
+    const source = await requirePage(id)
+    const page = await createProject(name, source.preview.id, source.portfolioId)
+    await recordAudit({ actor: ownerName, role: 'owner', portfolioId: source.portfolioId, pageId: page.id,
       action: 'page_duplicated', targetId: page.id, after: { sourcePageId: id } })
     return page
   })
 }
 
-export function portfolioReview(id: string): PortfolioReview {
-  const portfolio = requireActivePortfolio(id)
-  const rows = db.prepare(`
+export async function portfolioReview(id: string): Promise<PortfolioReview> {
+  const portfolio = await requireActivePortfolio(id)
+  const rows = await db.prepare(`
     SELECT p.id, p.name, p.created_at AS createdAt, p.review_status AS reviewStatus,
       v.number AS versionNumber, v.name AS versionName, pv.source_url AS sourceUrl,
       p.deployed_version_id IS NOT NULL AS deployed,
@@ -180,65 +179,65 @@ export function portfolioReview(id: string): PortfolioReview {
 
 export const portfolioRouter = Router()
 
-portfolioRouter.get('/portfolios', ownerOnly, (_req, res) => res.json({ portfolios: listPortfolios() }))
-portfolioRouter.get('/client-projects/review', (req, res) => {
-  const ids = clientProjectIds(req)
-  const projects = ids.map((id) => ({ id, ...portfolioReview(id) }))
-  recordAudit({ actor: 'Link holder', role: 'guest', action: 'client_projects.opened', targetId: 'client-projects',
+portfolioRouter.get('/portfolios', ownerOnly, async (_req, res) => res.json({ portfolios: await listPortfolios() }))
+portfolioRouter.get('/client-projects/review', async (req, res) => {
+  const ids = await clientProjectIds(req)
+  const projects = await Promise.all(ids.map(async (id) => ({ id, ...await portfolioReview(id) })))
+  await recordAudit({ actor: 'Link holder', role: 'guest', action: 'client_projects.opened', targetId: 'client-projects',
     after: { projectCount: projects.length } })
   res.json({ projects })
 })
-portfolioRouter.patch('/portfolios/:portfolioId', ownerOnly, (req, res) => {
+portfolioRouter.patch('/portfolios/:portfolioId', ownerOnly, async (req, res) => {
   const id = idField(req.params.portfolioId)
   const name = textField(req.body?.name, 'Project name')
   const clientName = req.body?.clientName === '' || req.body?.clientName == null
     ? null : textField(req.body.clientName, 'Client name')
-  const portfolio = transaction(() => {
-    const row = requireActivePortfolio(id)
-    db.prepare('UPDATE portfolios SET name = ?, client_name = ? WHERE id = ?').run(name, clientName, id)
-    recordAudit({ actor: ownerName, role: 'owner', portfolioId: id, action: 'project_updated', targetId: id,
+  const portfolio = await transaction(async () => {
+    const row = await requireActivePortfolio(id)
+    await db.prepare('UPDATE portfolios SET name = ?, client_name = ? WHERE id = ?').run(name, clientName, id)
+    await recordAudit({ actor: ownerName, role: 'owner', portfolioId: id, action: 'project_updated', targetId: id,
       before: { name: row.name }, after: { name } })
     return portfolioFrom({ ...row, name, client_name: clientName })
   })
   res.json({ portfolio })
 })
-portfolioRouter.post('/portfolios/:portfolioId/cancel', ownerOnly, (req, res) => {
+portfolioRouter.post('/portfolios/:portfolioId/cancel', ownerOnly, async (req, res) => {
   const id = idField(req.params.portfolioId)
-  res.json({ portfolio: cancelPortfolio(id, textField(req.body?.reason, 'Reason', 300)) })
+  res.json({ portfolio: await cancelPortfolio(id, textField(req.body?.reason, 'Reason', 300)) })
 })
-portfolioRouter.patch('/projects/:projectId/archive', ownerOnly, (req, res) => {
+portfolioRouter.patch('/projects/:projectId/archive', ownerOnly, async (req, res) => {
   const id = idField(req.params.projectId)
   if (typeof req.body?.archived !== 'boolean') throw new ApiError(400, 'Select whether to archive or restore the landing page.')
-  res.json({ project: setPageArchived(id, req.body.archived, textField(req.body?.reason, 'Reason', 300)) })
+  res.json({ project: await setPageArchived(id, req.body.archived, textField(req.body?.reason, 'Reason', 300)) })
 })
-portfolioRouter.post('/projects/:projectId/duplicate', ownerOnly, (req, res) => {
+portfolioRouter.post('/projects/:projectId/duplicate', ownerOnly, async (req, res) => {
   const id = idField(req.params.projectId)
-  res.status(201).json({ project: duplicatePage(id, textField(req.body?.name, 'Page name')) })
+  res.status(201).json({ project: await duplicatePage(id, textField(req.body?.name, 'Page name')) })
 })
-portfolioRouter.delete('/projects/:projectId/page', ownerOnly, (req, res) => {
-  deletePage(idField(req.params.projectId))
+portfolioRouter.delete('/projects/:projectId/page', ownerOnly, async (req, res) => {
+  await deletePage(idField(req.params.projectId))
   res.sendStatus(204)
 })
 
-function requirePortfolioGrant(req: Parameters<RequestHandler>[0]) {
+async function requirePortfolioGrant(req: Parameters<RequestHandler>[0]) {
   const id = idField(req.params.portfolioId)
-  if (!canUsePortfolioShare(req, id)) throw new ApiError(404, 'This project link is unavailable or has been revoked.')
+  if (!await canUsePortfolioShare(req, id)) throw new ApiError(404, 'This project link is unavailable or has been revoked.')
   return id
 }
 
-portfolioRouter.get('/portfolios/:portfolioId/review', (req, res) => {
-  const id = requirePortfolioGrant(req)
-  const review = portfolioReview(id)
-  recordAudit({ actor: 'Link holder', role: 'guest', portfolioId: id, action: 'review.link_opened', targetId: id })
+portfolioRouter.get('/portfolios/:portfolioId/review', async (req, res) => {
+  const id = await requirePortfolioGrant(req)
+  const review = await portfolioReview(id)
+  await recordAudit({ actor: 'Link holder', role: 'guest', portfolioId: id, action: 'review.link_opened', targetId: id })
   res.json(review)
 })
-portfolioRouter.get('/portfolios/:portfolioId/review/:projectId/thumbnail', (req, res) => {
-  const portfolioId = requirePortfolioGrant(req)
+portfolioRouter.get('/portfolios/:portfolioId/review/:projectId/thumbnail', async (req, res) => {
+  const portfolioId = await requirePortfolioGrant(req)
   const pageId = idField(req.params.projectId)
-  const page = db.prepare(`SELECT preview_id FROM projects WHERE id = ? AND portfolio_id = ?
+  const page = await db.prepare(`SELECT preview_id FROM projects WHERE id = ? AND portfolio_id = ?
     AND archived_at IS NULL AND deleted_at IS NULL AND active_version_id IS NOT NULL`).get(pageId, portfolioId)
   if (!page) throw new ApiError(404, 'Thumbnail not found.')
-  const image = findProjectThumbnail(pageId)
+  const image = await findProjectThumbnail(pageId)
   if (image) { res.attachment('preview.jpg').type('jpeg').send(Buffer.from(image)); return }
   if (page.preview_id === 'demo') { res.attachment('preview.jpg').sendFile(resolve(previewsDir, 'demo', 'lounge.jpg')); return }
   throw new ApiError(404, 'Thumbnail not found.')

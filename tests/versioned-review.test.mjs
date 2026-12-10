@@ -34,6 +34,9 @@ test('legacy migration and versioned review API preserve history, reject stale c
     VALUES (?,?,1,'Prior reviewer',0,'Preserve this',?)`).run(legacyComment, legacyId, date)
   old.close()
 
+  delete process.env.TURSO_DATABASE_URL
+  delete process.env.TURSO_AUTH_TOKEN
+  delete process.env.VERCEL
   Object.assign(process.env, {
     STORAGE_DIR: root, PREVIEWS_DIR: localPreviews, NODE_ENV: 'test', OWNER_EMAIL: 'review-owner@example.test',
     OWNER_PASSWORD_HASH: 'scrypt:' + '0'.repeat(32) + ':' + '0'.repeat(128), GOOGLE_CLIENT_ID: 'local-identity-fixture',
@@ -50,7 +53,7 @@ test('legacy migration and versioned review API preserve history, reject stale c
   app.set('trust proxy', 'loopback')
   app.use('/api', express.json(), correlateRequest, api)
   app.get('/previews/_versions/:versionId/:ticket/{*asset}', serveVersionFile)
-  app.post('/test-owner', (req, res) => { openSession(req, res); res.sendStatus(204) })
+  app.post('/test-owner', async (req, res) => { await openSession(req, res); res.sendStatus(204) })
   app.use((error, _req, res, next) => {
     if (error instanceof ApiError) res.status(error.status).json({ error: error.message })
     else next(error)
@@ -71,11 +74,11 @@ test('legacy migration and versioned review API preserve history, reject stale c
     return text ? JSON.parse(text) : undefined
   }
   const staff = (path, body, status = 204, method = 'POST') => call(path, { method, body, status })
-  function identity(email, name) {
+  async function identity(email, name) {
     const token = newToken()
     const subject = hash('test/google/' + email)
     // Seed the session produced by verified Google sign-in. The OAuth network exchange is outside this test.
-    db.prepare(`INSERT INTO google_guest_sessions (token_hash,client_id,subject_hash,display_name,expires_at,email_hash)
+    await db.prepare(`INSERT INTO google_guest_sessions (token_hash,client_id,subject_hash,display_name,expires_at,email_hash)
       VALUES (?,?,?,?,?,?)`).run(hash(token), 'local-identity-fixture', subject, name, Date.now() + 60_000, reviewerEmailHash(email))
     return guestCookie + '; rmc_google=' + token
   }
@@ -89,7 +92,7 @@ test('legacy migration and versioned review API preserve history, reject stale c
     assert.equal(legacy.version.legacyApprovedBy, 'Prior reviewer')
     assert.equal(legacy.canRevoke, false)
     assert.equal(legacy.threads[0].id, legacyComment)
-    assert.equal(db.prepare('SELECT COUNT(*) total FROM approval_decisions').get().total, 0)
+    assert.equal((await db.prepare('SELECT COUNT(*) total FROM approval_decisions').get()).total, 0)
     const legacyPath = '/reviews/' + legacyId
     const legacyDraft = await staff(legacyPath + '/versions', { name: 'Preserved replacement', previewId: 'demo' }, 201)
     await staff(legacyPath + '/versions/' + legacyDraft.id + '/activate', { expectedActive: legacy.version.id })
@@ -125,13 +128,13 @@ test('legacy migration and versioned review API preserve history, reject stale c
     await guest(path + '/comments/' + optional.id + '/text', { versionId: version1, body: 'Reworded note' }, 200, 'PATCH')
     const deleted = await guest(path + '/comments', { ...required, body: 'Delete me', requestsChange: false, idempotencyKey: makeId() }, 201)
     await guest(path + '/comments/' + deleted.id, { versionId: version1 }, 200, 'DELETE')
-    assert.ok(db.prepare('SELECT deleted_at FROM comments WHERE id = ?').get(deleted.id).deleted_at)
-    assert.equal(db.prepare('SELECT COUNT(*) total FROM message_revisions').get().total, 2)
+    assert.ok((await db.prepare('SELECT deleted_at FROM comments WHERE id = ?').get(deleted.id)).deleted_at)
+    assert.equal((await db.prepare('SELECT COUNT(*) total FROM message_revisions').get()).total, 2)
 
     const firstEmail = 'reviewer.one@gmail.com'
     const secondEmail = 'reviewer.two@gmail.com'
-    const firstIdentity = identity(firstEmail, 'Approver One')
-    const secondIdentity = identity(secondEmail, 'Approver Two')
+    const firstIdentity = await identity(firstEmail, 'Approver One')
+    const secondIdentity = await identity(secondEmail, 'Approver Two')
     await staff(projectPath + '/approvers', { emails: [firstEmail, secondEmail], required: 2, revision: 0 }, 200, 'PATCH')
     await staff('/projects/' + secondPage.id + '/approvers', { emails: [secondEmail], required: 1, revision: 0 }, 200, 'PATCH')
     const secondGrant = await staff('/projects/' + secondPage.id + '/share', {}, 201)
@@ -184,7 +187,7 @@ test('legacy migration and versioned review API preserve history, reject stale c
     await guest(signoffPath, { ...signoff, width: 768, idempotencyKey: makeId() }, 409, 'POST', firstIdentity)
     await guest(path + '/comments', { ...required, idempotencyKey: makeId() }, 409)
     await staff(path + '/round', { action: 'resume', reason: 'Ready', versionId: version1 }, 204, 'PATCH')
-    db.prepare('UPDATE review_rounds SET due_at = ? WHERE version_id = ?').run(date, version1)
+    await db.prepare('UPDATE review_rounds SET due_at = ? WHERE version_id = ?').run(date, version1)
     assert.equal((await view()).round.state, 'overdue')
     await guest(path + '/comments', { ...required, idempotencyKey: makeId() }, 409)
     await staff(path + '/round', { action: 'deadline', dueAt: null, reason: 'Owner extended review', versionId: version1 }, 204, 'PATCH')
@@ -209,7 +212,7 @@ test('legacy migration and versioned review API preserve history, reject stale c
     assert.equal((await call(notesPath)).notes[0].body, noteBody)
     assert.equal((await call(notesPath)).notes.length, 1)
     assert.ok(!JSON.stringify(await view()).includes(noteBody))
-    assert.ok(!JSON.stringify(db.prepare(`SELECT after_json FROM audit_events WHERE action = 'internal_note.created'`).all()).includes(noteBody))
+    assert.ok(!JSON.stringify(await db.prepare(`SELECT after_json FROM audit_events WHERE action = 'internal_note.created'`).all()).includes(noteBody))
     await staff(path + '/comments/' + feedback.id, { status: 'resolved', versionId: version1 }, 200, 'PATCH')
     const activePage = (await projectView()).pages.find(({ id }) => id === project.id)
     assert.equal(activePage.commentCount, 2)
@@ -236,8 +239,8 @@ test('legacy migration and versioned review API preserve history, reject stale c
     assert.equal(submittedApproval.round.id, readyToApprove.round.id)
     assert.equal(submittedApproval.round.state, 'approved')
     assert.equal(submittedApproval.workflow.status, 'approved')
-    assert.equal(db.prepare('SELECT COUNT(*) total FROM approval_decisions WHERE version_id = ?').get(version1).total, 1)
-    assert.equal(db.prepare('SELECT COUNT(*) total FROM version_approvals WHERE version_id = ?').get(version1).total, 0)
+    assert.equal((await db.prepare('SELECT COUNT(*) total FROM approval_decisions WHERE version_id = ?').get(version1)).total, 1)
+    assert.equal((await db.prepare('SELECT COUNT(*) total FROM version_approvals WHERE version_id = ?').get(version1)).total, 0)
     await staff(path + '/approval/revoke', { versionId: version1, reason: 'Continue testing revision handling' }, 200)
     await staff(path + '/comments/' + feedback.id, { status: 'open', versionId: version1 }, 200, 'PATCH')
 
@@ -306,7 +309,7 @@ test('legacy migration and versioned review API preserve history, reject stale c
     assert.equal((await view()).changeRequests, undefined)
 
     const importedMarkup = '<!doctype html><title>Imported page</title><h1>Imported page</h1>'
-    const imported = transaction(() => insertImportedPage('Imported page', {
+    const imported = await transaction(() => insertImportedPage('Imported page', {
       id: 'import-' + makeId(), name: 'Imported page', url: 'https://landing.example.com/',
       html: importedMarkup, sourceHtml: importedMarkup, thumbnail: null,
     }))
@@ -339,11 +342,11 @@ test('legacy migration and versioned review API preserve history, reject stale c
     assert.equal(approvedImport.canApprove, false)
     assert.equal(approvedImport.canRevoke, true)
     assert.equal((await importedGuest('/approve', { method: 'POST', body: importedDecision })).id, approvedImport.id)
-    const importAudit = db.prepare("SELECT actor, version_id, round_id, after_json FROM audit_events WHERE page_id = ? AND action = 'approval.finalized'").all(imported.id)
+    const importAudit = await db.prepare("SELECT actor, version_id, round_id, after_json FROM audit_events WHERE page_id = ? AND action = 'approval.finalized'").all(imported.id)
     assert.equal(importAudit.length, 1)
     assert.equal(importAudit[0].version_id, importedVersion)
     assert.equal(importAudit[0].round_id, approvedImport.round.id)
-    assert.equal(importAudit[0].actor, db.prepare('SELECT approver_actor FROM approval_decisions WHERE id = ?').get(approvedImport.id).approver_actor)
+    assert.equal(importAudit[0].actor, (await db.prepare('SELECT approver_actor FROM approval_decisions WHERE id = ?').get(approvedImport.id)).approver_actor)
     assert.deepEqual(JSON.parse(importAudit[0].after_json), { captured: false, optionalOpen: 0 })
 
     await staff(importedPath + '/deployment', { versionId: importedVersion }, 409)
@@ -363,20 +366,20 @@ test('legacy migration and versioned review API preserve history, reject stale c
     writeFileSync(stylesheet, 'body { background: url(https://outside.invalid/asset.png) }')
     await staff(path + '/versions', { name: 'Incomplete', previewId: 'demo' }, 422)
     assert.equal((await call(path)).activeVersionId, next.id)
-    assert.equal(db.prepare("SELECT COUNT(*) total FROM audit_events WHERE action = 'version.capture_failed'").get().total, 1)
-    assert.throws(() => db.exec("UPDATE audit_events SET action = 'tampered'"), /append-only/)
-    assert.throws(() => db.exec("UPDATE page_versions SET name = 'tampered'"), /immutable/)
-    assert.throws(() => transaction(() => {
-      recordAudit({ actor: 'test', role: 'owner', action: 'roll_back', targetId: project.id })
+    assert.equal((await db.prepare("SELECT COUNT(*) total FROM audit_events WHERE action = 'version.capture_failed'").get()).total, 1)
+    await assert.rejects(db.prepare("UPDATE audit_events SET action = 'tampered'").run(), /append-only/)
+    await assert.rejects(db.prepare("UPDATE page_versions SET name = 'tampered'").run(), /immutable/)
+    await assert.rejects(transaction(async () => {
+      await recordAudit({ actor: 'test', role: 'owner', action: 'roll_back', targetId: project.id })
       throw new Error('rollback')
     }), /rollback/)
-    assert.equal(db.prepare("SELECT COUNT(*) total FROM audit_events WHERE action = 'roll_back'").get().total, 0)
-    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+    assert.equal((await db.prepare("SELECT COUNT(*) total FROM audit_events WHERE action = 'roll_back'").get()).total, 0)
+    assert.deepEqual(await db.prepare('PRAGMA foreign_key_check').all(), [])
   } finally {
     await new Promise((resolve) => server.close(resolve))
-    const activated = db.prepare('SELECT id FROM page_versions WHERE artifact_id IS NOT NULL AND activated_at IS NOT NULL').all()
+    const activated = await db.prepare('SELECT id FROM page_versions WHERE artifact_id IS NOT NULL AND activated_at IS NOT NULL').all()
     await Promise.allSettled(activated.map(({ id }) => captureVersionThumbnail(id)))
-    db.close()
+    await db.close()
     rmSync(root, { recursive: true, force: true })
   }
 })

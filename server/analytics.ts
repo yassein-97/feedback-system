@@ -10,23 +10,23 @@ const activityQuery = `
   WHERE p.archived_at IS NULL AND p.deleted_at IS NULL AND f.cancelled_at IS NULL AND c.deleted_at IS NULL
 `
 
-function activity(commentsOnly: boolean, limit: number): ClientActivity[] {
+async function activity(commentsOnly: boolean, limit: number): Promise<ClientActivity[]> {
   const where = commentsOnly ? "AND a.kind = 'comment'" : ''
-  const rows = db.prepare(activityQuery + where + ' ORDER BY a.created_at DESC, a.id DESC LIMIT ?').all(limit) as ActivityRow[]
+  const rows = await db.prepare(activityQuery + where + ' ORDER BY a.created_at DESC, a.id DESC LIMIT ?').all(limit) as ActivityRow[]
   return rows.map(({ read_at, ...row }) => ({ ...row, read: Boolean(read_at) }))
 }
 
-export function notifications(): Notifications {
-  const unread = db.prepare(`SELECT COUNT(*) AS total FROM client_activity a JOIN projects p ON p.id = a.project_id
+export async function notifications(): Promise<Notifications> {
+  const unread = await db.prepare(`SELECT COUNT(*) AS total FROM client_activity a JOIN projects p ON p.id = a.project_id
     JOIN portfolios f ON f.id = p.portfolio_id LEFT JOIN comments c ON c.id = a.comment_id
     WHERE a.kind = 'comment' AND a.read_at IS NULL AND p.archived_at IS NULL AND p.deleted_at IS NULL
       AND f.cancelled_at IS NULL AND c.deleted_at IS NULL`).get()
-  return { items: activity(true, 20), unread: Number(unread?.total) }
+  return { items: await activity(true, 20), unread: Number(unread?.total) }
 }
 
-export function markNotificationsRead(scope: 'one' | 'through', id: number) {
+export async function markNotificationsRead(scope: 'one' | 'through', id: number) {
   const comparison = scope === 'one' ? '=' : '<='
-  db.prepare("UPDATE client_activity SET read_at = ? WHERE kind = 'comment' AND read_at IS NULL AND id " + comparison + ' ?')
+  await db.prepare("UPDATE client_activity SET read_at = ? WHERE kind = 'comment' AND read_at IS NULL AND id " + comparison + ' ?')
     .run(new Date().toISOString(), id)
   return notifications()
 }
@@ -45,7 +45,7 @@ function localDateFormatter(zone: unknown) {
   return new Intl.DateTimeFormat('en-CA', { ...options, timeZone: 'UTC' })
 }
 
-export function workspaceAnalytics(zone: unknown, now = new Date()): Analytics {
+export async function workspaceAnalytics(zone: unknown, now = new Date()): Promise<Analytics> {
   const formatter = localDateFormatter(zone)
   function localDate(instant: Date) {
     const parts = Object.fromEntries(formatter.formatToParts(instant).map(({ type, value }) => [type, value]))
@@ -62,7 +62,7 @@ export function workspaceAnalytics(zone: unknown, now = new Date()): Analytics {
   }))
   const weeks = new Map(weekly.map((period) => [period.start, period]))
   const months = new Map(monthly.map((period) => [period.start, period]))
-  const projects = db.prepare(`SELECT p.created_at, p.approved_at, p.review_status, p.revision_count
+  const projects = await db.prepare(`SELECT p.created_at, p.approved_at, p.review_status, p.revision_count
     FROM projects p JOIN portfolios f ON f.id = p.portfolio_id
     WHERE p.archived_at IS NULL AND p.deleted_at IS NULL AND f.cancelled_at IS NULL`).all() as AnalyticsProject[]
   const status = { awaiting_review: 0, changes_requested: 0, approved: 0 }
@@ -78,11 +78,11 @@ export function workspaceAnalytics(zone: unknown, now = new Date()): Analytics {
     if (weekPeriod) weekPeriod.count += 1
     if (monthPeriod) monthPeriod.count += 1
   }
-  const count = db.prepare(`
+  const count = (await db.prepare(`
     SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'resolved') AS resolved
     FROM comments c JOIN projects p ON p.id = c.project_id JOIN portfolios f ON f.id = p.portfolio_id
     WHERE c.is_owner = 0 AND c.deleted_at IS NULL AND p.archived_at IS NULL AND p.deleted_at IS NULL AND f.cancelled_at IS NULL
-  `).get()!
+  `).get())!
   const total = projects.length
   return {
     total, createdThisWeek: weekly.at(-1)!.count, createdThisMonth: monthly.at(-1)!.count,
@@ -90,6 +90,6 @@ export function workspaceAnalytics(zone: unknown, now = new Date()): Analytics {
     averageApprovalHours: status.approved ? approvalHours / status.approved : null,
     averageRevisions: total ? revisions / total : null,
     approvalRate: total ? status.approved / total : null,
-    activity: activity(false, 8), weekly, monthly,
+    activity: await activity(false, 8), weekly, monthly,
   }
 }

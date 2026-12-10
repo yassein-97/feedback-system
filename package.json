@@ -11,6 +11,8 @@
     "dev:api": "node scripts/dev.mjs --api-only",
     "build": "tsc --noEmit && vite build && npm run build:bridge",
     "build:bridge": "node scripts/build-review-bridge.mjs",
+    "vercel-build": "npm run build:bridge -- generated",
+    "db:migrate": "node --env-file-if-exists=.env server/migrate.ts",
     "lint": "oxlint",
     "test": "node --test tests/*.test.mjs",
     "test:browser": "node --test --test-concurrency=1 tests/*.browser.mjs",
@@ -19,6 +21,7 @@
     "hash-password": "node scripts/hash-password.mjs"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "express": "^5.2.1",
     "express-rate-limit": "^8.2.1",
     "google-auth-library": "^11.3.4",

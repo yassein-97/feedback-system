@@ -6,6 +6,7 @@ import { attachmentLimits } from '../../../shared/attachments.ts'
 import { errorMessage } from '../../api.ts'
 import { Notice } from '../../ui.tsx'
 import { AttachmentPicker } from './Attachments.tsx'
+import { uploadLimitError } from './attachment-upload.ts'
 import type { AttachmentEdit, StoredAttachments } from './Attachments.tsx'
 import type { CommentText } from '../preview/comment-storage.ts'
 
@@ -64,7 +65,12 @@ export function MessageForm({ kind, guest, initialBody, attachments, recovered, 
     setError('')
     try {
       const image = await captureScreenshot(controller.signal)
-      if (!controller.signal.aborted) update({ files: [...files, image] })
+      if (!controller.signal.aborted) {
+        const nextFiles = [...files, image]
+        const uploadError = uploadLimitError(nextFiles)
+        if (uploadError) setError(uploadError)
+        else update({ files: nextFiles })
+      }
     } catch {
       // Keep the draft open so the reviewer can retry or attach an image.
     } finally {
@@ -78,6 +84,11 @@ export function MessageForm({ kind, guest, initialBody, attachments, recovered, 
     if (submitting.current || captureRequest.current) return
     if (!text && needsText) {
       setError(drafting ? 'Write a comment before saving.' : canAttach ? 'Write a comment or attach a file.' : 'Enter a message.')
+      return
+    }
+    const uploadError = uploadLimitError(files)
+    if (uploadError) {
+      setError(uploadError)
       return
     }
     submitting.current = true

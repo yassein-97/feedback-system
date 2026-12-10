@@ -20,4 +20,6 @@ export function buildReviewBridge(outDir = 'dist', watch = null) {
   })
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) await buildReviewBridge()
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  await buildReviewBridge(process.argv[2])
+}

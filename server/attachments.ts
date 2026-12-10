@@ -1,11 +1,12 @@
 import multer from 'multer'
 import { crc32 } from 'node:zlib'
 import type { Request, RequestHandler } from 'express'
-import { attachmentLimits, uploadAttachmentType } from '../shared/attachments.ts'
+import { attachmentLimits, uploadAttachmentType, vercelUploadLimits } from '../shared/attachments.ts'
 import type { UploadAttachmentType } from '../shared/attachments.ts'
 import { ApiError } from './http.ts'
 
 export type UploadedAttachment = { name: string; type: UploadAttachmentType; content: Buffer }
+const vercel = process.env.VERCEL === '1'
 
 const parseFiles = multer({
   storage: multer.memoryStorage(),
@@ -14,6 +15,9 @@ const parseFiles = multer({
 }).array('attachments', attachmentLimits.count)
 
 export const readCommentFiles: RequestHandler = (req, res, next) => {
+  if (vercel && req.is('multipart/form-data') && Number(req.get('Content-Length')) > vercelUploadLimits.requestBytes) {
+    return next(new ApiError(413, 'Attachments must be 3.8 MB or smaller in total.'))
+  }
   parseFiles(req, res, (error) => {
     if (error instanceof multer.MulterError) {
       if (error.code === 'LIMIT_FILE_SIZE') return next(new ApiError(413, 'Attachments must be 5 MB or smaller.'))
@@ -136,6 +140,9 @@ export function validImageAttachment(data: Buffer, type: UploadAttachmentType) {
 
 export function uploadedAttachments(req: Request): UploadedAttachment[] {
   const files = Array.isArray(req.files) ? req.files : []
+  if (vercel && files.reduce((total, file) => total + file.size, 0) > vercelUploadLimits.fileBytes) {
+    throw new ApiError(413, 'Attachments must be 3.8 MB or smaller in total.')
+  }
   return files.map(({ originalname, size, mimetype, buffer }) => {
     if (size > attachmentLimits.bytes) throw new ApiError(413, 'Attachments must be 5 MB or smaller.')
     const name = originalname.replace(/[\p{Cc}\p{Cf}/\\]/gu, '').trim()

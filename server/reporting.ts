@@ -6,6 +6,7 @@ import { ownerName } from './config.ts'
 import { ApiError } from './http.ts'
 import { performance } from './reporting-metrics.ts'
 import type { MetricApproval, MetricHistory, MetricRound } from './reporting-metrics.ts'
+import { sendContent } from './response-content.ts'
 import { operationalStatuses } from '../shared/reporting.ts'
 import type { AuditEvent, AuditLog, OperationalStatus, ReviewReport, ReviewReportPage } from '../shared/reporting.ts'
 
@@ -42,13 +43,13 @@ function operationalStatus(row: ActivePage, now: number): OperationalStatus {
   return row.roundNumber && row.roundNumber > 1 ? 'awaiting_rereview' : 'awaiting_review'
 }
 
-function matchingPages(query: Request['query'], now: number) {
+async function matchingPages(query: Request['query'], now: number) {
   const project = field(query.project)
   const owner = field(query.owner)
   const client = field(query.client)
   const status = field(query.status)
   if (status && !Object.hasOwn(operationalStatuses, status)) throw new ApiError(400, 'Unknown review status.')
-  const data = db.prepare(`
+  const data = await db.prepare(`
     SELECT p.id, p.name, p.portfolio_id AS portfolioId, f.name AS portfolioName, f.client_name AS clientName,
       p.created_at AS createdAt, p.review_status AS reviewStatus, p.active_version_id AS versionId,
       p.deployed_version_id AS deployedVersionId, r.state AS roundState, r.number AS roundNumber,
@@ -81,16 +82,16 @@ function matchingPages(query: Request['query'], now: number) {
   return pages
 }
 
-function reportMetrics(pages: ReviewReportPage[], inPeriod: (at: string) => boolean) {
+async function reportMetrics(pages: ReviewReportPage[], inPeriod: (at: string) => boolean) {
   const histories = new Map<string, MetricHistory>(pages.map((page) => [page.id, {
     rounds: [], approvals: [], approved: page.status === 'approved' || page.status === 'approved_not_deployed',
   }]))
   const scope = JSON.stringify(Array.from(histories.keys()))
-  const rounds = db.prepare(`SELECT page_id AS pageId, number, sent_at AS sentAt, submitted_at AS submittedAt
+  const rounds = await db.prepare(`SELECT page_id AS pageId, number, sent_at AS sentAt, submitted_at AS submittedAt
     FROM review_rounds WHERE page_id IN (SELECT value FROM json_each(?))
     ORDER BY page_id, number`).all(scope) as (MetricRound & { pageId: string })[]
   for (const round of rounds) histories.get(round.pageId)?.rounds.push(round)
-  const approvals = db.prepare(`SELECT a.page_id AS pageId, r.number, a.approved_at AS approvedAt
+  const approvals = await db.prepare(`SELECT a.page_id AS pageId, r.number, a.approved_at AS approvedAt
     FROM approval_decisions a JOIN review_rounds r ON r.id = a.round_id
     WHERE a.revoked_at IS NULL AND a.page_id IN (SELECT value FROM json_each(?))
     ORDER BY a.page_id, a.approved_at, a.id`).all(scope) as (MetricApproval & { pageId: string })[]
@@ -98,24 +99,24 @@ function reportMetrics(pages: ReviewReportPage[], inPeriod: (at: string) => bool
   return performance(histories.values(), inPeriod)
 }
 
-export function reviewReport(query: Request['query'], now = Date.now()): ReviewReport {
+export async function reviewReport(query: Request['query'], now = Date.now()): Promise<ReviewReport> {
   const dates = period(query)
   const inPeriod = (at: string) => {
     const day = at.slice(0, 10)
     return (!dates.from || day >= dates.from) && (!dates.to || day <= dates.to)
   }
-  const matching = matchingPages(query, now)
+  const matching = await matchingPages(query, now)
   const pages = matching.filter((page) => inPeriod(page.reviewSentAt ?? page.createdAt))
   const counts: ReviewReport['counts'] = { active: pages.length, draft: 0, awaiting_review: 0, awaiting_rereview: 0,
     in_revision: 0, overdue: 0, approved: 0, approved_not_deployed: 0 }
   for (const page of pages) counts[page.status] += 1
   counts.approved += counts.approved_not_deployed
-  const portfolios = db.prepare('SELECT id, name FROM portfolios WHERE cancelled_at IS NULL ORDER BY name COLLATE NOCASE')
+  const portfolios = await db.prepare('SELECT id, name FROM portfolios WHERE cancelled_at IS NULL ORDER BY name COLLATE NOCASE')
     .all() as ReviewReport['options']['portfolios']
-  const clients = db.prepare(`SELECT DISTINCT client_name AS name FROM portfolios WHERE client_name IS NOT NULL
-    AND cancelled_at IS NULL ORDER BY name COLLATE NOCASE`).all().map((row) => row.name as string)
+  const clients = (await db.prepare(`SELECT DISTINCT client_name AS name FROM portfolios WHERE client_name IS NOT NULL
+    AND cancelled_at IS NULL ORDER BY name COLLATE NOCASE`).all()).map((row) => row.name as string)
   return { pages, counts, options: { portfolios, owners: [ownerName], clients }, period: dates,
-    metrics: reportMetrics(matching, inPeriod), tasksAvailable: false }
+    metrics: await reportMetrics(matching, inPeriod), tasksAvailable: false }
 }
 
 type AuditRow = Omit<AuditEvent, 'pageDeleted'> & { pageDeleted: number }
@@ -127,6 +128,8 @@ const auditQuery = `SELECT e.id, e.action, e.actor, e.role, e.occurred_at AS occ
   WHERE (? IS NULL OR e.page_id = ?) AND (? IS NULL OR instr(lower(e.actor), lower(?)) > 0)
     AND (? IS NULL OR e.action = ?) AND (? IS NULL OR e.occurred_at >= ?)
     AND (? IS NULL OR substr(e.occurred_at, 1, 10) <= ?)`
+const auditPageQuery = auditQuery + ` AND (? IS NULL OR (e.occurred_at, e.id) < (?, ?))
+  ORDER BY e.occurred_at DESC, e.id DESC LIMIT ?`
 
 function auditFilters(query: Request['query']) {
   const { from, to } = period(query)
@@ -134,16 +137,15 @@ function auditFilters(query: Request['query']) {
   return filters.flatMap((value) => [value, value])
 }
 
-export function auditLog(query: Request['query']): AuditLog {
+export async function auditLog(query: Request['query']): Promise<AuditLog> {
   const cursorAt = field(query.beforeAt, 40)
   const cursorId = field(query.beforeId, 100)
   if (Boolean(cursorAt) !== Boolean(cursorId) || (cursorAt && !Number.isFinite(Date.parse(cursorAt)))) {
     throw new ApiError(400, 'Invalid audit cursor.')
   }
-  const items = db.prepare(auditQuery + ` AND (? IS NULL OR (e.occurred_at, e.id) < (?, ?))
-    ORDER BY e.occurred_at DESC, e.id DESC LIMIT 51`).all(...auditFilters(query), cursorAt, cursorAt, cursorId) as AuditRow[]
-  const pages = db.prepare('SELECT id, name FROM projects ORDER BY name COLLATE NOCASE').all() as AuditLog['pages']
-  const actions = db.prepare('SELECT DISTINCT action FROM audit_events ORDER BY action').all().map((row) => row.action as string)
+  const items = await db.prepare(auditPageQuery).all(...auditFilters(query), cursorAt, cursorAt, cursorId, 51) as AuditRow[]
+  const pages = await db.prepare('SELECT id, name FROM projects ORDER BY name COLLATE NOCASE').all() as AuditLog['pages']
+  const actions = (await db.prepare('SELECT DISTINCT action FROM audit_events ORDER BY action').all()).map((row) => row.action as string)
   const next = items.length > 50 ? { at: items[49].occurredAt, id: items[49].id } : null
   return { items: items.slice(0, 50).map(({ pageDeleted, ...event }) => ({ ...event, pageDeleted: Boolean(pageDeleted) })), next, pages, actions }
 }
@@ -156,42 +158,55 @@ export function csvRow(values: (string | number | null)[]) {
   }).join(',') + '\r\n'
 }
 
-function csvDownload(res: Response, name: string, fields: string[], rows: Iterable<(string | number | null)[]>) {
+type CsvRow = (string | number | null)[]
+
+async function csvDownload(res: Response, name: string, fields: string[], rows: Iterable<CsvRow> | AsyncIterable<CsvRow>) {
   const chunks = [csvRow(fields)]
   let size = chunks[0].length
-  for (const row of rows) {
+  for await (const row of rows) {
     const line = csvRow(row)
     size += Buffer.byteLength(line)
     if (size > 16 * 1024 * 1024) throw new ApiError(413, 'This export is too large. Narrow the report filters and try again.')
     chunks.push(line)
   }
-  res.attachment(name).type('text/csv; charset=utf-8').send(chunks.join(''))
+  res.attachment(name).type('text/csv; charset=utf-8')
+  await sendContent(res, chunks.join(''))
 }
 
-const staffOnly: RequestHandler = (req, _res, next) => {
-  if (req.get('Authorization') || !isOwner(req)) throw new ApiError(403, 'Only staff can view reporting.')
+const staffOnly: RequestHandler = async (req, _res, next) => {
+  if (req.get('Authorization') || !await isOwner(req)) throw new ApiError(403, 'Only staff can view reporting.')
   next()
 }
 export const reportingRouter = Router()
-reportingRouter.get('/reports/reviews', staffOnly, (req, res) => res.json(reviewReport(req.query)))
-reportingRouter.get('/reports/reviews/export', staffOnly, (req, res) => {
-  csvDownload(res, 'review-report.csv', ['Project', 'Landing page', 'Owner', 'Client', 'Status', 'Created (UTC)',
+reportingRouter.get('/reports/reviews', staffOnly, async (req, res) => res.json(await reviewReport(req.query)))
+reportingRouter.get('/reports/reviews/export', staffOnly, async (req, res) => {
+  const { pages } = await reviewReport(req.query)
+  await csvDownload(res, 'review-report.csv', ['Project', 'Landing page', 'Owner', 'Client', 'Status', 'Created (UTC)',
     'Review sent (UTC)', 'Due (UTC)', 'Mandatory feedback', 'Aging review', 'Last capture failure (UTC)', 'Review path'],
-  reviewReport(req.query).pages.map((page) => [page.portfolioName, page.name, page.owner, page.clientName,
+  pages.map((page) => [page.portfolioName, page.name, page.owner, page.clientName,
     operationalStatuses[page.status], page.createdAt, page.reviewSentAt, page.dueAt, page.mandatoryComments,
     page.aging ? 'Yes' : 'No', page.captureFailedAt, '/review/' + page.id]))
 })
-reportingRouter.get('/reports/audit', staffOnly, (req, res) => res.json(auditLog(req.query)))
-reportingRouter.get('/reports/audit/export', staffOnly, (req, res) => {
-  function* rows() {
-    const iterator = db.prepare(auditQuery + ' ORDER BY e.occurred_at DESC, e.id DESC').iterate(...auditFilters(req.query))
-    for (const raw of iterator) {
-      const event = raw as AuditRow
-      yield [event.occurredAt, event.action, event.actor, event.role, event.portfolioId, event.pageId, event.versionId,
-        event.roundId, event.targetId, event.correlationId, event.before, event.after]
+reportingRouter.get('/reports/audit', staffOnly, async (req, res) => res.json(await auditLog(req.query)))
+reportingRouter.get('/reports/audit/export', staffOnly, async (req, res) => {
+  async function* rows(): AsyncGenerator<CsvRow> {
+    const filters = auditFilters(req.query)
+    const pageSize = 250
+    const query = db.prepare(auditPageQuery)
+    let cursorAt: string | null = null
+    let cursorId: string | null = null
+    while (true) {
+      const events = await query.all(...filters, cursorAt, cursorAt, cursorId, pageSize) as AuditRow[]
+      for (const event of events) {
+        yield [event.occurredAt, event.action, event.actor, event.role, event.portfolioId, event.pageId, event.versionId,
+          event.roundId, event.targetId, event.correlationId, event.before, event.after]
+      }
+      if (events.length < pageSize) return
+      const last = events[events.length - 1]
+      cursorAt = last.occurredAt
+      cursorId = last.id
     }
   }
-  const contents = rows()
-  csvDownload(res, 'review-audit.csv', ['Timestamp (UTC)', 'Action', 'Actor', 'Role', 'Project', 'Page', 'Version',
-    'Round', 'Target', 'Correlation ID', 'Before', 'After'], contents)
+  await csvDownload(res, 'review-audit.csv', ['Timestamp (UTC)', 'Action', 'Actor', 'Role', 'Project', 'Page', 'Version',
+    'Round', 'Target', 'Correlation ID', 'Before', 'After'], rows())
 })

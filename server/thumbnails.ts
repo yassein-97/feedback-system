@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { chromium, errors } from 'playwright-core'
 import type { Page, Route } from 'playwright-core'
-import { importOrigins, isImportOrigin } from './config.ts'
+import { importOrigins, isImportOrigin, vercel } from './config.ts'
 import { db, findSnapshot } from './database.ts'
 import { fetchPublicPreview, publicHttpsUrl } from './public-preview-fetch.ts'
 import { versionFile } from './version-artifacts.ts'
@@ -122,7 +122,7 @@ function captureArtifact(versionId: string) {
         await route.abort()
         return
       }
-      const file = versionFile(versionId, path)
+      const file = await versionFile(versionId, path)
       if (!file) {
         await route.fulfill({ status: 404, body: '' })
         return
@@ -138,14 +138,15 @@ function captureArtifact(versionId: string) {
 const pendingArtifacts = new Map<string, Promise<void>>()
 
 export async function captureVersionThumbnail(versionId: string): Promise<void> {
-  const artifactId = db.prepare(`SELECT artifact_id FROM page_versions WHERE id = ? AND artifact_id IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM artifact_thumbnails WHERE artifact_id = page_versions.artifact_id)`).get(versionId)?.artifact_id
+  if (vercel) return
+  const artifactId = (await db.prepare(`SELECT artifact_id FROM page_versions WHERE id = ? AND artifact_id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM artifact_thumbnails WHERE artifact_id = page_versions.artifact_id)`).get(versionId))?.artifact_id
   if (typeof artifactId !== 'string') return
   const pending = pendingArtifacts.get(artifactId)
   if (pending) return pending
   const result = enqueue(async () => {
     const thumbnail = await captureArtifact(versionId)
-    db.prepare('INSERT OR IGNORE INTO artifact_thumbnails (artifact_id, content) VALUES (?, ?)').run(artifactId, thumbnail)
+    await db.prepare('INSERT OR IGNORE INTO artifact_thumbnails (artifact_id, content) VALUES (?, ?)').run(artifactId, thumbnail)
   }).catch((error: Error) => {
     console.warn('Could not create a version thumbnail:', error.message.split('\n')[0])
   }).finally(() => pendingArtifacts.delete(artifactId))
@@ -154,12 +155,13 @@ export async function captureVersionThumbnail(versionId: string): Promise<void> 
 }
 
 export async function backfillThumbnails() {
-  const versions = db.prepare(`SELECT MIN(v.id) AS id FROM page_versions v JOIN projects p ON p.active_version_id = v.id
+  if (vercel) return
+  const versions = await db.prepare(`SELECT MIN(v.id) AS id FROM page_versions v JOIN projects p ON p.active_version_id = v.id
     WHERE p.deleted_at IS NULL AND v.artifact_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM artifact_thumbnails t WHERE t.artifact_id = v.artifact_id)
     GROUP BY v.artifact_id`).all()
   for (const { id } of versions) await captureVersionThumbnail(id as string)
-  const previews = db.prepare(`
+  const previews = await db.prepare(`
     SELECT id FROM previews WHERE snapshot_html IS NOT NULL AND thumbnail IS NULL
     AND EXISTS (SELECT 1 FROM projects WHERE preview_id = previews.id AND deleted_at IS NULL)
   `).all()
@@ -167,12 +169,13 @@ export async function backfillThumbnails() {
 }
 
 export async function captureImportedThumbnails(ids: string[]) {
+  if (vercel) return
   for (const id of ids) {
-    const snapshot = findSnapshot(id)
+    const snapshot = await findSnapshot(id)
     if (!snapshot) continue
     const sourceOrigin = new URL(snapshot.source_url).origin
     if (!isImportOrigin(sourceOrigin)) continue
     const thumbnail = await captureThumbnail(snapshot.snapshot_html, sourceOrigin)
-    if (thumbnail) db.prepare('UPDATE previews SET thumbnail = ? WHERE id = ? AND thumbnail IS NULL').run(thumbnail, id)
+    if (thumbnail) await db.prepare('UPDATE previews SET thumbnail = ? WHERE id = ? AND thumbnail IS NULL').run(thumbnail, id)
   }
 }

@@ -9,11 +9,12 @@ import { ownerName } from './config.ts'
 import { db, transaction, viewerActor } from './database.ts'
 import { googleGuest } from './google-identity.ts'
 import { ApiError } from './http.ts'
+import { sharedRateLimits } from './rate-limit-store.ts'
 import { shareGrant, verifiedApprover } from './review-access.ts'
 import { assertRoundOpen, auditReview, currentReview, getVersion, idempotent, requireReviewPage } from './review-versions.ts'
 
-const requireStaff: RequestHandler = (req, _res, next) => {
-  if (req.get('Authorization') !== undefined || !isOwner(req)) throw new ApiError(401, 'Sign in to continue.')
+const requireStaff: RequestHandler = async (req, _res, next) => {
+  if (req.get('Authorization') !== undefined || !await isOwner(req)) throw new ApiError(401, 'Sign in to continue.')
   next()
 }
 
@@ -22,6 +23,7 @@ const writeLimit = rateLimit({
   limit: 20,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
+  store: sharedRateLimits('review-extras'),
   message: { error: 'You are posting too quickly. Try again in a minute.' },
 })
 
@@ -40,8 +42,8 @@ function requestKey(req: Request) {
   return key
 }
 
-function requireCommentInReview(pageId: string, versionId: string, commentId: string, activeOnly = false) {
-  const found = db.prepare(`
+async function requireCommentInReview(pageId: string, versionId: string, commentId: string, activeOnly = false) {
+  const found = await db.prepare(`
     SELECT 1 FROM comments c WHERE c.project_id = ? AND c.id = ?
       AND (? = 0 OR c.deleted_at IS NULL)
       AND (c.version_id = ? OR EXISTS (
@@ -53,32 +55,32 @@ function requireCommentInReview(pageId: string, versionId: string, commentId: st
 
 type InternalNote = { id: string; body: string; author: string; createdAt: string }
 
-function listNotes(pageId: string, versionId: string, commentId: string) {
-  return db.prepare(`
+async function listNotes(pageId: string, versionId: string, commentId: string) {
+  return (await db.prepare(`
     SELECT id, body, author, created_at AS createdAt FROM internal_feedback_notes
     WHERE page_id = ? AND version_id = ? AND comment_id = ? ORDER BY created_at, rowid
-  `).all(pageId, versionId, commentId) as InternalNote[]
+  `).all(pageId, versionId, commentId)) as InternalNote[]
 }
 
-export function deviceSignoffs(pageId: string, versionId: string) {
-  return db.prepare(`
+export async function deviceSignoffs(pageId: string, versionId: string) {
+  return (await db.prepare(`
     SELECT width, height, COUNT(*) AS count FROM device_signoffs
     WHERE page_id = ? AND version_id = ? GROUP BY width, height ORDER BY width, height
-  `).all(pageId, versionId) as { width: number; height: number; count: number }[]
+  `).all(pageId, versionId)) as { width: number; height: number; count: number }[]
 }
 
 export const reviewExtrasRouter = Router()
 const notesPath = '/projects/:pageId/versions/:versionId/comments/:commentId/notes'
 
-reviewExtrasRouter.get(notesPath, requireStaff, (req, res) => {
+reviewExtrasRouter.get(notesPath, requireStaff, async (req, res) => {
   const [pageId, versionId, commentId] = [req.params.pageId, req.params.versionId, req.params.commentId].map(resourceId)
-  requireReviewPage(pageId)
-  getVersion(pageId, versionId)
-  requireCommentInReview(pageId, versionId, commentId)
-  res.json({ notes: listNotes(pageId, versionId, commentId) })
+  await requireReviewPage(pageId)
+  await getVersion(pageId, versionId)
+  await requireCommentInReview(pageId, versionId, commentId)
+  res.json({ notes: await listNotes(pageId, versionId, commentId) })
 })
 
-reviewExtrasRouter.post(notesPath, requireStaff, writeLimit, (req, res) => {
+reviewExtrasRouter.post(notesPath, requireStaff, writeLimit, async (req, res) => {
   const [pageId, versionId, commentId] = [req.params.pageId, req.params.versionId, req.params.commentId].map(resourceId)
   const input = req.body?.body
   if (typeof input !== 'string' || !input.trim() || input.length > limits.message || input.includes('\0')) {
@@ -87,29 +89,29 @@ reviewExtrasRouter.post(notesPath, requireStaff, writeLimit, (req, res) => {
   const body = input.trim()
   const key = requestKey(req)
   const actor = viewerActor({ role: 'owner', guestHash: null })
-  const result = transaction(() => {
-    const review = currentReview(pageId, versionId)
-    return idempotent(review, actor, 'internal_note', key, { commentId, body }, () => {
-      requireCommentInReview(pageId, versionId, commentId, true)
+  const result = await transaction(async () => {
+    const review = await currentReview(pageId, versionId)
+    return idempotent(review, actor, 'internal_note', key, { commentId, body }, async () => {
+      await requireCommentInReview(pageId, versionId, commentId, true)
       const id = randomUUID()
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO internal_feedback_notes (id,page_id,version_id,round_id,comment_id,author,body,created_at)
         VALUES (?,?,?,?,?,?,?,?)
       `).run(id, pageId, versionId, review.round.id, commentId, ownerName, body, new Date().toISOString())
-      auditReview(review, actor, 'internal_note.created', id, { after: { commentId } })
+      await auditReview(review, actor, 'internal_note.created', id, { after: { commentId } })
       return { id }
     })
   })
-  res.status(201).json({ ...result, notes: listNotes(pageId, versionId, commentId) })
+  res.status(201).json({ ...result, notes: await listNotes(pageId, versionId, commentId) })
 })
 
-reviewExtrasRouter.post('/reviews/:pageId/device-signoffs', writeLimit, (req, res) => {
+reviewExtrasRouter.post('/reviews/:pageId/device-signoffs', writeLimit, async (req, res) => {
   const pageId = resourceId(req.params.pageId)
-  if (req.get('Authorization') === undefined && isOwner(req)) {
+  if (req.get('Authorization') === undefined && await isOwner(req)) {
     throw new ApiError(403, 'Use a designated, verified approver account.')
   }
-  if (!shareGrant(req, pageId)) throw new ApiError(404, 'This review link is unavailable or has been revoked.')
-  const google = googleGuest(req)
+  if (!await shareGrant(req, pageId)) throw new ApiError(404, 'This review link is unavailable or has been revoked.')
+  const google = await googleGuest(req)
   const emailHash = google?.email_hash
   if (!google || !emailHash) throw new ApiError(403, 'Use a designated, verified approver account.')
   const versionId = resourceId(req.body?.versionId)
@@ -117,13 +119,13 @@ reviewExtrasRouter.post('/reviews/:pageId/device-signoffs', writeLimit, (req, re
   const { width, height } = req.body as { width: number; height: number }
   const key = requestKey(req)
   const actor = viewerActor({ role: 'guest', guestHash: null, google })
-  const result = transaction(() => {
-    const review = currentReview(pageId, versionId)
-    if (!verifiedApprover(pageId, google)) throw new ApiError(403, 'Use a designated, verified approver account.')
+  const result = await transaction(async () => {
+    const review = await currentReview(pageId, versionId)
+    if (!await verifiedApprover(pageId, google)) throw new ApiError(403, 'Use a designated, verified approver account.')
     if (!review.version.artifact_id) throw new ApiError(409, 'This version has no immutable build for viewport sign-off.')
-    return idempotent(review, actor, 'device_signoff', key, { width, height }, () => {
+    return idempotent(review, actor, 'device_signoff', key, { width, height }, async () => {
       assertRoundOpen(review.round)
-      const existing = db.prepare(`
+      const existing = await db.prepare(`
         SELECT id, approver_key FROM device_signoffs WHERE version_id = ? AND width = ? AND height = ?
           AND (approver_key = ? OR approver_email_hash = ?)
         ORDER BY (approver_key = ?) DESC LIMIT 1
@@ -131,13 +133,13 @@ reviewExtrasRouter.post('/reviews/:pageId/device-signoffs', writeLimit, (req, re
       if (existing?.approver_key === google.subject_hash) return { id: String(existing.id) }
       if (existing) throw new ApiError(409, 'This approver address already signed off on this viewport.')
       const id = randomUUID()
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO device_signoffs (id,page_id,version_id,round_id,approver_key,approver_email_hash,width,height,created_at)
         VALUES (?,?,?,?,?,?,?,?,?)
       `).run(id, pageId, versionId, review.round.id, google.subject_hash, emailHash, width, height, new Date().toISOString())
-      auditReview(review, actor, 'device.signoff_recorded', id, { after: { width, height } })
+      await auditReview(review, actor, 'device.signoff_recorded', id, { after: { width, height } })
       return { id }
     })
   })
-  res.status(201).json({ ...result, deviceSignoffs: deviceSignoffs(pageId, versionId) })
+  res.status(201).json({ ...result, deviceSignoffs: await deviceSignoffs(pageId, versionId) })
 })

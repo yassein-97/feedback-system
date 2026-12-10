@@ -26,6 +26,9 @@ test('performance samples skip missing review dates and use the first valid fina
 
 test('portfolio requests and staff reports enforce scope, partial approval, archive, deletion, and cancellation', async () => {
   const storage = mkdtempSync(join(tmpdir(), 'rmc-portfolio-test-'))
+  delete process.env.VERCEL
+  delete process.env.TURSO_DATABASE_URL
+  delete process.env.TURSO_AUTH_TOKEN
   process.env.STORAGE_DIR = storage
   process.env.NODE_ENV = 'test'
   process.env.OWNER_EMAIL = 'owner@example.test'
@@ -40,8 +43,11 @@ test('portfolio requests and staff reports enforce scope, partial approval, arch
 
   const app = express()
   app.use(express.json(), correlateRequest, reviewAccessRouter, portfolioRouter, reportingRouter)
-  app.post('/test-session', (req, res) => { openSession(req, res); res.sendStatus(204) })
-  app.get('/test-page/:id', (req, res) => res.sendStatus(shareGrant(req, req.params.id) ? 204 : 404))
+  app.post('/test-session', async (req, res) => {
+    await openSession(req, res)
+    res.sendStatus(204)
+  })
+  app.get('/test-page/:id', async (req, res) => res.sendStatus(await shareGrant(req, req.params.id) ? 204 : 404))
   app.use((error, _req, res, next) => {
     if (error instanceof ApiError) res.status(error.status).json({ error: error.message })
     else next(error)
@@ -56,26 +62,26 @@ test('portfolio requests and staff reports enforce scope, partial approval, arch
 
   try {
     const cookie = (await call('/test-session', { method: 'POST' })).headers.get('set-cookie').split(';')[0]
-    registerPreviews([{ id: 'demo', name: 'Demo', path: '/previews/demo/' }])
-    const first = createProject('=Summer', 'demo')
-    const second = createProject('Mobile landing page', 'demo', first.portfolioId)
-    const draft = createProject('Unpublished draft', 'demo', first.portfolioId)
-    const other = createProject('Unrelated page', 'demo')
+    await registerPreviews([{ id: 'demo', name: 'Demo', path: '/previews/demo/' }])
+    const first = await createProject('=Summer', 'demo')
+    const second = await createProject('Mobile landing page', 'demo', first.portfolioId)
+    const draft = await createProject('Unpublished draft', 'demo', first.portfolioId)
+    const other = await createProject('Unrelated page', 'demo')
     assert.equal(first.portfolioId, first.id)
     const appDate = '2026-06-01T00:00:00.000Z'
     const finishedAt = '2026-06-04T00:00:00.000Z'
     for (const page of [first, second, other]) {
       const version = randomUUID()
       const round = randomUUID()
-      db.prepare(`INSERT INTO page_versions(id, page_id, number, name, author, created_at, activated_at)
+      await db.prepare(`INSERT INTO page_versions(id, page_id, number, name, author, created_at, activated_at)
         VALUES (?, ?, 1, 'Launch', 'Designer', ?, ?)`).run(version, page.id, appDate, appDate)
-      db.prepare('UPDATE projects SET active_version_id = ? WHERE id = ?').run(version, page.id)
-      db.prepare(`INSERT INTO review_rounds(id, page_id, version_id, number, state, sent_at, due_at)
+      await db.prepare('UPDATE projects SET active_version_id = ? WHERE id = ?').run(version, page.id)
+      await db.prepare(`INSERT INTO review_rounds(id, page_id, version_id, number, state, sent_at, due_at)
         VALUES (?, ?, ?, 1, ?, ?, ?)`).run(round, page.id, version, page === first ? 'approved' : 'open',
         appDate, page === second ? '2020-05-01T00:00:00.000Z' : null)
       if (page === first) {
-        db.prepare(`UPDATE projects SET review_status = 'approved', approved_at = ?, approved_by = 'Client' WHERE id = ?`).run(finishedAt, page.id)
-        db.prepare('INSERT INTO approval_decisions (id,page_id,version_id,round_id,approved_at) VALUES (?, ?, ?, ?, ?)')
+        await db.prepare(`UPDATE projects SET review_status = 'approved', approved_at = ?, approved_by = 'Client' WHERE id = ?`).run(finishedAt, page.id)
+        await db.prepare('INSERT INTO approval_decisions (id,page_id,version_id,round_id,approved_at) VALUES (?, ?, ?, ?, ?)')
           .run(randomUUID(), page.id, version, round, finishedAt)
       }
     }
@@ -145,7 +151,7 @@ test('portfolio requests and staff reports enforce scope, partial approval, arch
     assert.equal((await call(pagePath + '/archive', { method: 'PATCH', cookie, body: { archived: false, reason: 'Restore deleted page' } })).status, 404)
     assert.deepEqual((await (await call(portal, { token })).json()).pages.map(({ id }) => id), [first.id])
     assert.equal((await (await call(reportsPath, { cookie })).json()).counts.overdue, 0)
-    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM review_rounds WHERE page_id = ?').get(second.id).total, 1)
+    assert.equal((await db.prepare('SELECT COUNT(*) AS total FROM review_rounds WHERE page_id = ?').get(second.id)).total, 1)
     assert.equal((await call(portfolioPath + '/cancel', { method: 'POST', cookie, body: { reason: 'Campaign cancelled' } })).status, 200)
     assert.equal((await call(portal, { token })).status, 404)
     assert.equal((await call('/test-page/' + first.id, { token })).status, 404)
@@ -162,10 +168,10 @@ test('portfolio requests and staff reports enforce scope, partial approval, arch
     assert.ok(auditExport.includes('Campaign cancelled'))
     assert.ok(!auditExport.includes(token))
     assert.ok(!auditExport.includes(direct))
-    assert.equal(db.prepare('SELECT COUNT(*) AS total FROM approval_decisions').get().total, 1)
+    assert.equal((await db.prepare('SELECT COUNT(*) AS total FROM approval_decisions').get()).total, 1)
   } finally {
     await new Promise((resolve) => server.close(resolve))
-    db.close()
+    await db.close()
     rmSync(storage, { recursive: true })
   }
 })

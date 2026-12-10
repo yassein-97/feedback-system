@@ -5,6 +5,7 @@ import { attachmentLimits, attachmentSize, attachmentType, uploadAttachmentTypes
 import type { Attachment } from '../../../shared/attachments.ts'
 import { errorMessage, requestBlob } from '../../api.ts'
 import { Notice } from '../../ui.tsx'
+import { uploadLimitError } from './attachment-upload.ts'
 import './attachments.css'
 
 const fileKey = (file: File) => JSON.stringify([file.name, file.size, file.lastModified])
@@ -56,6 +57,11 @@ export function AttachmentPicker({ files, onChange, disabled, stored, onRemove }
       } else if (next.length + (stored?.files.length ?? 0) >= attachmentLimits.count) {
         warning = 'You can add up to three attachments per comment.'
       } else {
+        const uploadError = uploadLimitError([...next, file])
+        if (uploadError) {
+          warning = uploadError
+          continue
+        }
         next.push(file)
       }
     }
@@ -97,7 +103,7 @@ export function AttachmentPicker({ files, onChange, disabled, stored, onRemove }
         aria-describedby={hintId} onClick={() => input.current?.click()}>
         <Paperclip size={15} aria-hidden="true" />Attach files
       </button>
-      <span id={hintId}>or drop here · 3 files, 5 MB each</span>
+      <span id={hintId}>or drop here · {import.meta.env.VITE_RMC_VERCEL ? '3 files, 3.8 MB total' : '3 files, 5 MB each'}</span>
     </div>
     {total > 0 && <ul className="attachment-list" aria-label="Attachments in this draft">
       {stored?.files.map((attachment) => <li key={attachment.id}>
