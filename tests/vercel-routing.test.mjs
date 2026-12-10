@@ -6,6 +6,19 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import ts from 'typescript'
+
+test('the compiled Vercel function imports the emitted JavaScript app', () => {
+  const { config } = ts.readConfigFile('tsconfig.json', ts.sys.readFile)
+  const { options, errors } = ts.convertCompilerOptionsFromJson(config.compilerOptions, '.')
+  assert.deepEqual(errors, [])
+  const entrypoint = 'api/rmc.ts'
+  const { outputText } = ts.transpileModule(ts.sys.readFile(entrypoint), {
+    compilerOptions: options,
+    fileName: entrypoint,
+  })
+  assert.match(outputText, /from ['"]\.\.\/server\/app\.js['"]/)
+})
 
 test('the Vercel function keeps API sessions and protected preview paths on the workspace origin', async () => {
   const storage = await mkdtemp(join(tmpdir(), 'rmc-function-test-'))
