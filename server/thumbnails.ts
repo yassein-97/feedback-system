@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs'
+import { waitUntil } from '@vercel/functions'
 import { chromium, errors } from 'playwright-core'
 import type { Page, Route } from 'playwright-core'
 import { importOrigins, isImportOrigin, vercel } from './config.ts'
-import { db, findSnapshot } from './database.ts'
+import { db, findProjectThumbnail, findSnapshot } from './database.ts'
 import { fetchPublicPreview, publicHttpsUrl } from './public-preview-fetch.ts'
 import { versionFile } from './version-artifacts.ts'
 
@@ -55,17 +56,32 @@ async function loadAsset(route: Route, sourceOrigin: string) {
   }
 }
 
-async function renderThumbnail(load: (page: Page) => Promise<void>, versioned = false) {
+let serverlessLaunchOptions: Promise<{ executablePath: string; args: string[] }> | undefined
+
+function thumbnailBrowser() {
+  if (vercel && !process.env.THUMBNAIL_BROWSER_EXECUTABLE) {
+    return serverlessLaunchOptions ??= import('@sparticuz/chromium').then(async ({ default: chromium }) => ({
+      executablePath: await chromium.executablePath(), args: chromium.args,
+    })).catch((error: unknown) => {
+      serverlessLaunchOptions = undefined
+      throw error
+    })
+  }
   const executablePath = process.env.THUMBNAIL_BROWSER_EXECUTABLE
-  const defaultChrome = !executablePath && !existsSync(chromium.executablePath())
+  const channel = !executablePath && !existsSync(chromium.executablePath()) ? 'chrome' : undefined
+  return { executablePath, channel, args: [] }
+}
+
+async function renderThumbnail(load: (page: Page) => Promise<void>, versioned = false) {
+  const { args, ...options } = await thumbnailBrowser()
   const browser = await chromium.launch({
-    executablePath, channel: defaultChrome ? 'chrome' : undefined, timeout: 8000,
-    ...(versioned && { args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND',
-      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] }),
+    ...options, timeout: 8000,
+    args: versioned ? [...args, '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND',
+      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : args,
   })
   try {
     const page = await browser.newPage({
-      viewport: { width: 1152, height: 640 }, deviceScaleFactor: 0.5,
+      viewport: { width: 1152, height: 768 }, deviceScaleFactor: 0.5,
       javaScriptEnabled: versioned, serviceWorkers: 'block', offline: versioned,
     })
     await load(page)
@@ -138,7 +154,6 @@ function captureArtifact(versionId: string) {
 const pendingArtifacts = new Map<string, Promise<void>>()
 
 export async function captureVersionThumbnail(versionId: string): Promise<void> {
-  if (vercel) return
   const artifactId = (await db.prepare(`SELECT artifact_id FROM page_versions WHERE id = ? AND artifact_id IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM artifact_thumbnails WHERE artifact_id = page_versions.artifact_id)`).get(versionId))?.artifact_id
   if (typeof artifactId !== 'string') return
@@ -152,6 +167,26 @@ export async function captureVersionThumbnail(versionId: string): Promise<void> 
   }).finally(() => pendingArtifacts.delete(artifactId))
   pendingArtifacts.set(artifactId, result)
   return result
+}
+
+export function scheduleThumbnailCapture(work: () => Promise<void>) {
+  const pending = work().catch((error: Error) => {
+    console.warn('Could not finish project thumbnails:', error.message.split('\n')[0])
+  })
+  if (vercel) waitUntil(pending)
+}
+
+export async function ensureProjectThumbnail(projectId: string) {
+  const project = await findProjectThumbnail(projectId)
+  if (!project) return null
+  if (project.missing_version_id) {
+    await captureVersionThumbnail(project.missing_version_id)
+  } else if (!project.thumbnail && project.has_snapshot) {
+    await captureImportedThumbnails([project.preview_id])
+  } else {
+    return project.thumbnail
+  }
+  return (await findProjectThumbnail(projectId))?.thumbnail
 }
 
 export async function backfillThumbnails() {
@@ -168,14 +203,24 @@ export async function backfillThumbnails() {
   await captureImportedThumbnails(previews.map(({ id }) => id as string))
 }
 
+const pendingSnapshots = new Map<string, Promise<void>>()
+
+async function captureImportedThumbnail(id: string) {
+  const snapshot = await findSnapshot(id)
+  if (!snapshot) return
+  const sourceOrigin = publicHttpsUrl(snapshot.source_url)?.origin
+  if (!sourceOrigin || !isImportOrigin(sourceOrigin)) return
+  const thumbnail = await captureThumbnail(snapshot.snapshot_html, sourceOrigin)
+  if (thumbnail) await db.prepare('UPDATE previews SET thumbnail = ? WHERE id = ? AND thumbnail IS NULL').run(thumbnail, id)
+}
+
 export async function captureImportedThumbnails(ids: string[]) {
-  if (vercel) return
   for (const id of ids) {
-    const snapshot = await findSnapshot(id)
-    if (!snapshot) continue
-    const sourceOrigin = new URL(snapshot.source_url).origin
-    if (!isImportOrigin(sourceOrigin)) continue
-    const thumbnail = await captureThumbnail(snapshot.snapshot_html, sourceOrigin)
-    if (thumbnail) await db.prepare('UPDATE previews SET thumbnail = ? WHERE id = ? AND thumbnail IS NULL').run(thumbnail, id)
+    let pending = pendingSnapshots.get(id)
+    if (!pending) {
+      pending = captureImportedThumbnail(id).finally(() => pendingSnapshots.delete(id))
+      pendingSnapshots.set(id, pending)
+    }
+    await pending
   }
 }

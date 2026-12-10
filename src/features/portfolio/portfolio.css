@@ -49,7 +49,7 @@
   display: grid; place-items: center; min-height: 0; min-width: 0;
   overflow: hidden; color: var(--muted);
 }
-.portfolio-thumbnail img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.portfolio-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
 .portfolio-canvas-overlay {
   position: absolute; inset: 0; display: grid; place-items: center;
   visibility: hidden;

@@ -41,8 +41,8 @@ export async function projectWorkflow(id: string) {
 
 const projectQuery = `
   SELECT p.*, v.name AS preview_name, v.source_url,
-    (v.thumbnail IS NOT NULL OR EXISTS (SELECT 1 FROM page_versions pv JOIN artifact_thumbnails t
-      ON t.artifact_id = pv.artifact_id WHERE pv.id = p.active_version_id)) AS has_thumbnail,
+    (v.thumbnail IS NOT NULL OR (v.source_url IS NOT NULL AND v.snapshot_html IS NOT NULL)
+      OR EXISTS (SELECT 1 FROM page_versions pv WHERE pv.id = p.active_version_id AND pv.artifact_id IS NOT NULL)) AS has_thumbnail,
     EXISTS(SELECT 1 FROM share_links WHERE project_id = p.id AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > unixepoch('subsec') * 1000)) AS active_share,
     (SELECT COUNT(*) FROM comments c WHERE c.project_id = p.id AND c.deleted_at IS NULL
       AND (c.version_id = p.active_version_id OR EXISTS (SELECT 1 FROM version_feedback f WHERE f.comment_id = c.id AND f.version_id = p.active_version_id))) AS comment_count,
@@ -53,12 +53,13 @@ const projectQuery = `
 `
 
 function projectFrom(row: ProjectRow): Project {
+  const thumbnailVersion = row.active_version_id ? '?version=' + encodeURIComponent(row.active_version_id) : ''
   return {
     id: row.id, name: row.name, createdAt: row.created_at, activeShare: Boolean(row.active_share),
     portfolioId: row.portfolio_id, archivedAt: row.archived_at, activeVersionId: row.active_version_id,
     commentCount: row.comment_count, openCommentCount: row.open_comment_count,
     workflow: workflowFrom(row),
-    ...(row.has_thumbnail ? { thumbnailUrl: '/api/projects/' + row.id + '/thumbnail' } : {}),
+    ...(row.has_thumbnail ? { thumbnailUrl: '/api/projects/' + row.id + '/thumbnail' + thumbnailVersion } : {}),
     preview: {
       id: row.preview_id, name: row.preview_name, path: '/previews/' + row.preview_id + '/',
       ...(row.source_url && { sourceUrl: row.source_url }),
@@ -109,12 +110,14 @@ export async function insertImportedPage(name: string, preview: ImportedPreview,
 }
 
 export async function findProjectThumbnail(id: string) {
-  const row = await db.prepare(`
-    SELECT COALESCE(t.content, v.thumbnail) AS thumbnail FROM projects p JOIN previews v ON v.id = p.preview_id
+  return await db.prepare(`
+    SELECT p.preview_id, v.snapshot_html IS NOT NULL AS has_snapshot,
+      CASE WHEN pv.artifact_id IS NOT NULL AND t.artifact_id IS NULL THEN pv.id END AS missing_version_id,
+      COALESCE(t.content, v.thumbnail) AS thumbnail
+    FROM projects p JOIN previews v ON v.id = p.preview_id
     LEFT JOIN page_versions pv ON pv.id = p.active_version_id
     LEFT JOIN artifact_thumbnails t ON t.artifact_id = pv.artifact_id WHERE p.id = ? AND p.deleted_at IS NULL
-  `).get(id)
-  return row?.thumbnail as Uint8Array | null | undefined
+  `).get(id) as { preview_id: string; has_snapshot: number; missing_version_id: string | null; thumbnail: Uint8Array | null } | undefined
 }
 
 export async function findSnapshot(id: string) {

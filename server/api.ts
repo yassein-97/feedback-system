@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import type { Request, RequestHandler, Response } from 'express'
+import { resolve } from 'node:path'
 import { rateLimit } from 'express-rate-limit'
 import { sharedRateLimits } from './rate-limit-store.ts'
 import type { Anchor, ReviewContext } from '../shared/review.ts'
@@ -7,14 +8,14 @@ import { limits } from '../shared/review.ts'
 import { isReviewAnchor, isReviewContext } from '../shared/review-context.ts'
 import { attachmentLimits } from '../shared/attachments.ts'
 import { closeSession, cookieToken, guestIdentity, hash, isOwner, openSession, passwordMatches } from './auth.ts'
-import { googleClientId, importOrigins, loadPreviews, ownerEmail, ownerName } from './config.ts'
-import { addComment, addReply, changeMessage, createProject, db, findAttachment, findProject, findProjectThumbnail, insertImportedPage, listProjects, listThreads, registerPreviews, renameProject, reviewAuthor, reviewClientName, transaction, viewerActor } from './database.ts'
+import { googleClientId, importOrigins, loadPreviews, ownerEmail, ownerName, previewsDir } from './config.ts'
+import { addComment, addReply, changeMessage, createProject, db, findAttachment, findProject, insertImportedPage, listProjects, listThreads, registerPreviews, renameProject, reviewAuthor, reviewClientName, transaction, viewerActor } from './database.ts'
 import type { ReviewViewer } from './database.ts'
 import { readCommentFiles, uploadedAttachments } from './attachments.ts'
 import { connectGoogleGuest, disconnectGoogleGuest, googleGuest, issueGoogleNonce, verifyGoogleCredential } from './google-identity.ts'
 import { ApiError } from './http.ts'
 import { hasFormPreview } from './interactive-preview.ts'
-import { captureImportedThumbnails, captureVersionThumbnail } from './thumbnails.ts'
+import { captureImportedThumbnails, captureVersionThumbnail, ensureProjectThumbnail, scheduleThumbnailCapture } from './thumbnails.ts'
 import { projectWorkflow, setCommentStatus } from './database.ts'
 import { markNotificationsRead, notifications, workspaceAnalytics } from './analytics.ts'
 import { reviewAccessRouter, shareGrant, verifiedApprover } from './review-access.ts'
@@ -210,9 +211,8 @@ api.post('/portfolios', requireOwner, async (req, res) => {
     if (controller.signal.aborted) return
     if (!(await isOwner(req))) throw new ApiError(401, 'Sign in to finish creating this project.')
     const { created, portfolio, projects } = await createImportedPortfolio(name, type, pages, key, fingerprint)
+    if (created) scheduleThumbnailCapture(() => captureImportedThumbnails(pages.map(({ id }) => id)))
     res.status(201).json({ portfolio, projects })
-    if (created) void captureImportedThumbnails(pages.map(({ id }) => id))
-      .catch((error) => console.warn('Could not finish project thumbnails:', error.message))
   } finally {
     res.off('close', cancel)
   }
@@ -227,8 +227,8 @@ api.post('/projects', requireOwner, async (req, res) => {
     const preview = await prepareImportedPage(field(req.body.previewUrl, 2048, 'Landing page URL'))
     if (!(await isOwner(req))) throw new ApiError(401, 'Sign in to finish adding this landing page.')
     const created = await transaction(() => insertImportedPage(name, preview, portfolioId))
+    scheduleThumbnailCapture(() => captureImportedThumbnails([preview.id]))
     res.status(201).json({ project: created })
-    void captureImportedThumbnails([preview.id]).catch((error) => console.warn('Could not finish page thumbnail:', error.message))
     return
   }
   const preview = previews.find(({ id }) => id === req.body?.previewId)
@@ -245,14 +245,17 @@ api.post('/projects', requireOwner, async (req, res) => {
     await activateVersion(page.id, versionId, null, actor)
     return { pageId: page.id, versionId }
   })
+  scheduleThumbnailCapture(() => captureVersionThumbnail(created.versionId))
   res.status(201).json({ project: await findProject(created.pageId) })
-  void captureVersionThumbnail(created.versionId).catch((error) => console.warn('Could not finish the version thumbnail:', error.message))
 })
 
 api.get('/projects/:projectId/thumbnail', requireOwner, async (req, res) => {
-  const image = await findProjectThumbnail(resourceId(req.params.projectId))
-  if (!image) throw new ApiError(404, 'Thumbnail not found.')
-  res.type('jpeg').send(Buffer.from(image))
+  const id = resourceId(req.params.projectId)
+  const image = await ensureProjectThumbnail(id)
+  if (image) { res.type('jpeg').send(Buffer.from(image)); return }
+  const demo = await db.prepare("SELECT 1 FROM projects WHERE id = ? AND preview_id = 'demo' AND deleted_at IS NULL").get(id)
+  if (demo) { res.sendFile(resolve(previewsDir, 'demo', 'lounge.jpg')); return }
+  throw new ApiError(404, 'Thumbnail not found.')
 })
 
 api.patch('/projects/:projectId', requireOwner, async (req, res) => {
@@ -382,8 +385,8 @@ api.post('/reviews/:projectId/versions/:versionId/activate', requireOwner, async
   const overrideReason = req.body?.overrideReason ? field(req.body.overrideReason, 500, 'Authorization reason') : undefined
   const options = deadlineOptions(req)
   await transaction(() => activateVersion(pageId, id, expectedActive, staff, { ...options, overrideReason }))
+  scheduleThumbnailCapture(() => captureVersionThumbnail(id))
   res.sendStatus(204)
-  void captureVersionThumbnail(id).catch((error) => console.warn('Could not finish the version thumbnail:', error.message))
 })
 
 api.patch('/reviews/:projectId/revision-policy', requireOwner, async (req, res) => {

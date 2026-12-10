@@ -22,7 +22,9 @@ export const config = {
   build: { env: { NODEJS_HELPERS: '0' } },
   outputDirectory: 'dist',
   functions: {
-    'api/rmc.ts': { includeFiles: '{previews/**,server/migrations/*.sql,generated/review-bridge.js}' },
+    'api/rmc.ts': {
+      includeFiles: '{previews/**,server/migrations/*.sql,generated/review-bridge.js,node_modules/@sparticuz/chromium/bin/**}',
+    },
   },
   rewrites: [
     ...functionRoutes,

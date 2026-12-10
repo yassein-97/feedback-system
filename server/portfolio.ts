@@ -5,10 +5,11 @@ import { resolve } from 'node:path'
 import { recordAudit } from './audit.ts'
 import { isOwner } from './auth.ts'
 import { ownerName, previewsDir } from './config.ts'
-import { createProject, db, findProject, findProjectThumbnail, insertImportedPage, transaction } from './database.ts'
+import { createProject, db, findProject, insertImportedPage, transaction } from './database.ts'
 import type { ImportedPreview } from './database.ts'
 import { ApiError } from './http.ts'
 import { activePortfolioShare, canUsePortfolioShare, clientProjectIds, revokePageShares, revokePortfolioPageShares, revokePortfolioShares } from './review-access.ts'
+import { ensureProjectThumbnail } from './thumbnails.ts'
 import type { Portfolio, PortfolioPage, PortfolioReview, ProjectType } from '../shared/portfolio.ts'
 
 type PortfolioRow = { id: string; name: string; client_name: string | null; created_at: string; cancelled_at: string | null; project_type: ProjectType }
@@ -155,9 +156,8 @@ export async function portfolioReview(id: string): Promise<PortfolioReview> {
     SELECT p.id, p.name, p.created_at AS createdAt, p.review_status AS reviewStatus,
       v.number AS versionNumber, v.name AS versionName, pv.source_url AS sourceUrl,
       p.deployed_version_id IS NOT NULL AS deployed,
-      (pv.thumbnail IS NOT NULL OR pv.id = 'demo' OR EXISTS (
-        SELECT 1 FROM artifact_thumbnails t WHERE t.artifact_id = v.artifact_id
-      )) AS hasThumbnail,
+      (pv.thumbnail IS NOT NULL OR (pv.source_url IS NOT NULL AND pv.snapshot_html IS NOT NULL)
+        OR pv.id = 'demo' OR v.artifact_id IS NOT NULL) AS hasThumbnail,
       (SELECT COUNT(*) FROM comments c WHERE c.project_id = p.id AND c.deleted_at IS NULL
         AND (c.version_id = v.id OR EXISTS (
           SELECT 1 FROM version_feedback vf WHERE vf.version_id = v.id AND vf.comment_id = c.id
@@ -237,7 +237,7 @@ portfolioRouter.get('/portfolios/:portfolioId/review/:projectId/thumbnail', asyn
   const page = await db.prepare(`SELECT preview_id FROM projects WHERE id = ? AND portfolio_id = ?
     AND archived_at IS NULL AND deleted_at IS NULL AND active_version_id IS NOT NULL`).get(pageId, portfolioId)
   if (!page) throw new ApiError(404, 'Thumbnail not found.')
-  const image = await findProjectThumbnail(pageId)
+  const image = await ensureProjectThumbnail(pageId)
   if (image) { res.attachment('preview.jpg').type('jpeg').send(Buffer.from(image)); return }
   if (page.preview_id === 'demo') { res.attachment('preview.jpg').sendFile(resolve(previewsDir, 'demo', 'lounge.jpg')); return }
   throw new ApiError(404, 'Thumbnail not found.')

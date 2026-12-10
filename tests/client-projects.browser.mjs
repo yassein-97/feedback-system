@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { credentials, withBrowserServer } from './browser-server.mjs'
 
 const publisher = 'https://preview-fixture.example.com'
 
 test('a client link groups multiple projects and only grants access to the selected projects', { timeout: 75_000 }, async () => {
-  await withBrowserServer(async ({ browser, origin }) => {
+  await withBrowserServer(async ({ browser, databaseFile, origin }) => {
     const owner = await browser.newPage()
     const guest = await browser.newPage({ viewport: { width: 1024, height: 800 } })
     await owner.goto(origin)
@@ -25,6 +26,22 @@ test('a client link groups multiple projects and only grants access to the selec
 
     const amb = await create('Amb')
     const quote = await create('Quote landing page', amb.portfolioId, publisher + '/quote')
+    function clearQuoteThumbnail() {
+      const database = new DatabaseSync(databaseFile, { timeout: 5_000 })
+      try {
+        const result = database.prepare('UPDATE previews SET thumbnail = NULL WHERE id = ? AND thumbnail IS NOT NULL').run(quote.preview.id)
+        assert.equal(result.changes, 1)
+      } finally {
+        database.close()
+      }
+    }
+    async function assertThumbnail(image) {
+      await image.scrollIntoViewIfNeeded({ timeout: 15_000 })
+      assert.ok(await image.evaluate(async (element) => {
+        await element.decode()
+        return element.naturalWidth
+      }))
+    }
     const services = await create('Services landing page', amb.portfolioId)
     await create('Summer campaign')
     const outsider = await create('Private campaign')
@@ -48,7 +65,11 @@ test('a client link groups multiple projects and only grants access to the selec
       body: 'Please check the contact details.', anchor: null, versionId, idempotencyKey: randomUUID(),
     }, 201)
 
+    assert.equal((await owner.request.get(origin + '/api/projects/' + quote.id + '/thumbnail')).status(), 200)
+    clearQuoteThumbnail()
     await owner.reload()
+    const ownerQuote = owner.getByRole('button', { name: 'Open ' + quote.name + ' review', exact: true })
+    await assertThumbnail(ownerQuote.locator('.project-thumbnail img'))
     await owner.getByRole('button', { name: 'Share multiple projects', exact: true }).click()
     const share = owner.getByRole('dialog', { name: 'Share multiple projects', exact: true })
     await share.getByRole('checkbox', { name: /Amb Painting Services/ }).check()
@@ -69,6 +90,7 @@ test('a client link groups multiple projects and only grants access to the selec
       await page.getByRole('button', { name: 'Unlock review', exact: true }).click()
       await page.getByRole('heading', { name: 'Your projects', exact: true }).waitFor()
     }
+    clearQuoteThumbnail()
     await unlock(guest)
     const group = guest.getByRole('region', { name: 'Amb', exact: true })
     const cards = group.getByRole('list', { name: 'Landing Pages for Amb', exact: true })
@@ -78,6 +100,7 @@ test('a client link groups multiple projects and only grants access to the selec
     assert.equal(await guest.getByRole('region', { name: 'Summer campaign', exact: true }).count(), 1)
     assert.equal(await guest.getByText('Private campaign', { exact: true }).count(), 0)
     const openQuote = cards.getByRole('link', { name: 'Open review for ' + quote.name, exact: true })
+    await assertThumbnail(openQuote.locator('.portfolio-thumbnail img'))
     const openServices = cards.getByRole('link', { name: 'Open review for ' + services.name, exact: true })
     const servicesCard = cards.getByRole('listitem').filter({
       has: guest.getByRole('link', { name: 'Open review for ' + services.name, exact: true }),

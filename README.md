@@ -125,7 +125,7 @@ Vercel serves the Vite build and runs Express as a Node Function under the same 
 3. Add `OWNER_EMAIL` and `OWNER_PASSWORD_HASH` in **Environment Variables**. Generate the hash locally with `npm run hash-password`. Add `OWNER_NAME` and `GOOGLE_CLIENT_ID` if needed. Add `APP_ORIGIN` with the exact public URL if you use a custom domain. Otherwise, the app uses Vercel's production domain and each preview deployment's own domain.
 4. Deploy, open `/api/health` on the app domain, sign in, and create a test project. Open its share link in another browser session, post a comment, and check that the comment survives a redeploy with the same database.
 
-The Vercel trial uses placeholder thumbnails and accepts up to 3.8 MB of image files per upload within the 4 MB request budget. A fresh Turso database starts empty. Local development uses its existing SQLite file when the Turso variables are unset. [Vercel Function limits](https://vercel.com/docs/functions/limitations#request-body-size)
+On Vercel, the bundled Chromium generates thumbnails in the Node function and saves them to Turso. When a page card first loads without a saved thumbnail, the server generates one from the saved preview or active captured version. Image uploads are limited to 3.8 MB per request within the 4 MB request budget. A fresh Turso database starts empty. Local development uses its existing SQLite file when the Turso variables are unset. [Vercel Function limits](https://vercel.com/docs/functions/limitations#request-body-size)
 
 ## Deploy one server
 
