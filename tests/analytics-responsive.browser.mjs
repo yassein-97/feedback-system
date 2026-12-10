@@ -44,7 +44,7 @@ test('phone analytics supports charts, reporting, and audit actions while deskto
     }
 
     async function create(name) {
-      const result = await mutate('/api/projects', 'POST', { previewId: 'demo', name })
+      const result = await mutate('/api/projects', 'POST', { previewId: 'fixture-page', name })
       assert.equal(result.status, 201, JSON.stringify(result.data))
       return result.data.project
     }

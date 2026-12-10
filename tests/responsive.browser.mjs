@@ -125,7 +125,7 @@ test('the bottom toolbar supports touch review, draft recovery, retry, and histo
     await owner.getByLabel('Password', { exact: true }).fill(credentials.password)
     await owner.getByRole('button', { name: 'Sign in', exact: true }).click()
     await owner.getByRole('button', { name: 'New project', exact: true }).waitFor()
-    const created = await call(owner, '/api/projects', 'POST', { name: 'Mobile pin review', previewId: 'demo' })
+    const created = await call(owner, '/api/projects', 'POST', { name: 'Mobile pin review', previewId: 'fixture-page' })
     assert.equal(created.status, 201, created.text)
     const { id, activeVersionId } = created.body.project
     const path = '/api/reviews/' + id
@@ -373,7 +373,7 @@ test('View scrolls a resolved client pin on a tall element into the reviewer’s
     await owner.getByLabel('Password', { exact: true }).fill(credentials.password)
     await owner.getByRole('button', { name: 'Sign in', exact: true }).click()
     await owner.getByRole('button', { name: 'New project', exact: true }).waitFor()
-    const created = await call(owner, '/api/projects', 'POST', { name: 'View pinned feedback', previewId: 'demo' })
+    const created = await call(owner, '/api/projects', 'POST', { name: 'View pinned feedback', previewId: 'fixture-page' })
     assert.equal(created.status, 201, created.text)
     const { id, activeVersionId } = created.body.project
     const ownerUrl = origin + '/review/' + id
@@ -454,7 +454,7 @@ test('View scrolls to a desktop comment without resizing the current preview', {
     await page.getByLabel('Password', { exact: true }).fill(credentials.password)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await page.getByRole('button', { name: 'New project', exact: true }).waitFor()
-    const created = await call(page, '/api/projects', 'POST', { name: 'Desktop pin review', previewId: 'demo' })
+    const created = await call(page, '/api/projects', 'POST', { name: 'Desktop pin review', previewId: 'fixture-page' })
     assert.equal(created.status, 201, created.text)
     const { id } = created.body.project
     await page.goto(origin + '/review/' + id)

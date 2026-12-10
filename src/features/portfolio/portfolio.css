@@ -1,93 +1,7 @@
-.project-portal { min-height: 100svh; background: var(--white); }
-.project-portal-header { box-shadow: var(--shadow-toolbar); }
-.project-portal-header > div, .project-portal-main {
-  max-width: 1200px; margin-inline: auto; padding-inline: clamp(16px, 4vw, 36px);
-}
-.project-portal-header > div { display: flex; align-items: center; min-height: 54px; padding-block: 8px; }
-.project-portal-main { padding-block: 24px 40px; }
-.portfolio-page-heading {
-  margin-bottom: 24px; color: var(--ink); font-size: clamp(22px, 3vw, 27px); font-weight: 650; letter-spacing: -.025em;
-}
-.portfolio-projects { display: grid; gap: 32px; }
-.portfolio-project { min-width: 0; }
-.portfolio-project + .portfolio-project { padding-top: 24px; border-top: 1px solid var(--line); }
-.portfolio-project-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
-.portfolio-project-icon {
-  flex: none; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--line);
-  border-radius: var(--radius-panel); color: var(--muted); background: var(--surface-raised);
-}
-.portfolio-project-title { flex: 1 1 140px; min-width: 0; }
-.portfolio-project-title h1, .portfolio-project-title h2 {
-  color: var(--ink); font-size: 16px; line-height: 1.4; font-weight: 650; letter-spacing: -.02em; overflow-wrap: anywhere;
-}
-.portfolio-project-title p, .portfolio-project-progress { color: var(--muted); font-size: 12px; }
-.portfolio-project-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 13px; }
-.portfolio-project-progress span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+﻿.portfolio-canvas-link:focus-visible .portfolio-canvas-overlay { visibility: visible; }
 
-.portfolio-canvases { margin-top: 24px; }
-.portfolio-canvases summary {
-  display: flex; align-items: center; gap: 6px; width: fit-content; min-height: 32px;
-  border-radius: var(--radius-control); cursor: pointer; list-style: none;
-  font-size: 13px; font-weight: 650; letter-spacing: .025em; text-transform: uppercase;
-}
-.portfolio-canvases summary::-webkit-details-marker { display: none; }
-.portfolio-canvases:not([open]) summary svg { transform: rotate(-90deg); }
-
-.portfolio-canvas-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 24px;
-  margin: 8px 0 0; padding: 0; list-style: none;
-}
-.portfolio-canvas { min-width: 0; }
-.portfolio-canvas:only-child { grid-column: 1 / -1; width: min(100%, 456px); }
-.portfolio-canvas-link { display: block; border-radius: var(--radius-panel); text-decoration: none; }
-.portfolio-canvas-preview {
-  position: relative; display: grid; aspect-ratio: 3 / 2; padding: clamp(8px, 2vw, 12px);
-  overflow: hidden; isolation: isolate; border: 1px solid var(--line);
-  border-radius: var(--radius-panel); background: var(--surface-raised);
-}
-.portfolio-thumbnail {
-  display: grid; place-items: center; min-height: 0; min-width: 0;
-  overflow: hidden; color: var(--muted);
-}
-.portfolio-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
-.portfolio-canvas-overlay {
-  position: absolute; inset: 0; display: grid; place-items: center;
-  visibility: hidden;
-  color: var(--white); background: color-mix(in srgb, var(--nav-surface) 82%, transparent);
-}
-.portfolio-canvas-link:focus-visible .portfolio-canvas-overlay { visibility: visible; }
 @media (hover: hover) {
   .portfolio-canvas-link:hover .portfolio-canvas-overlay { visibility: visible; }
-}
-.portfolio-canvas-context {
-  position: absolute; inset: 10px 10px auto; display: flex; flex-wrap: wrap;
-  align-items: center; justify-content: flex-end; gap: 5px 6px;
-}
-.portfolio-canvas-version {
-  display: inline-flex; gap: 5px; min-width: 0; max-width: 100%; padding: 3px 7px;
-  border-radius: var(--radius-control); background: var(--nav-surface); font-size: 11px; line-height: 1.4; white-space: nowrap;
-}
-.portfolio-canvas-version-name {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis;
-}
-.portfolio-canvas-version-name::before { content: '· '; }
-.portfolio-canvas-action { gap: 7px; min-height: 42px; }
-.portfolio-canvas-path {
-  position: absolute; inset: auto 12px 12px; overflow: hidden; text-overflow: ellipsis;
-  text-align: center; white-space: nowrap; font-size: 13px; font-weight: 550;
-}
-.portfolio-canvas-title {
-  margin-top: 11px; overflow-wrap: anywhere; font-size: 16px; line-height: 1.35; font-weight: 550;
-}
-.portfolio-canvas-meta {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 0 5px; margin-top: 3px;
-  color: var(--muted); font-size: 14px; line-height: 1.4;
-}
-.portfolio-comment-count { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
-.portfolio-empty { padding-block: 16px; color: var(--muted); }
-.portfolio-visually-hidden {
-  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
 @media (hover: none) {
@@ -98,9 +12,4 @@
     place-items: center; background: color-mix(in srgb, var(--nav-surface) 82%, transparent);
   }
   .portfolio-canvas-link:focus-visible .portfolio-canvas-path { display: block; }
-}
-@media (max-width: 560px) {
-  .project-portal-main { padding-block: 16px 26px; }
-  .portfolio-project-progress { flex-basis: calc(100% - 46px); margin-inline-start: 46px; }
-  .portfolio-canvases { margin-top: 16px; }
 }

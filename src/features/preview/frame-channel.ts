@@ -41,7 +41,7 @@ function matchesPage(page: string, target: URL) {
   }
 }
 
-export function listenForPreview(frame: HTMLIFrameElement | (() => Window | null), target: URL, opaque: boolean, events: {
+export function listenForPreview(frame: HTMLIFrameElement | (() => Window | null), target: URL, events: {
   ready: (connected: boolean) => void
   add: (selection: DraftSelection) => void
   select: (id: string) => void
@@ -63,7 +63,8 @@ export function listenForPreview(frame: HTMLIFrameElement | (() => Window | null
   function accept(event: MessageEvent<unknown>) {
     const data = event.data
     const source = typeof frame === 'function' ? frame() : frame.contentWindow
-    if (!source || event.source !== source || event.origin !== (opaque ? 'null' : target.origin)
+    // The sandbox gives the preview an opaque origin. Verify its window and declared page before binding the port.
+    if (!source || event.source !== source || event.origin !== 'null'
       || event.ports.length !== 1 || !record(data) || data.protocol !== protocol || data.type !== 'connect'
       || typeof data.page !== 'string' || !matchesPage(data.page, target)) return
 

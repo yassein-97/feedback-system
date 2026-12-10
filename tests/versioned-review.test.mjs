@@ -1,19 +1,18 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import express from 'express'
+import { previewsFixtureDirectory } from './fixtures/registered-preview.mjs'
 
 test('legacy migration and versioned review API preserve history, reject stale changes, and serialize decisions', { timeout: 50_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'rmc-lifecycle-test-'))
   const localPreviews = join(root, 'previews')
-  mkdirSync(localPreviews)
-  cpSync('previews/demo', join(localPreviews, 'demo'), { recursive: true })
-  writeFileSync(join(localPreviews, 'registry.json'), JSON.stringify([{ id: 'demo', name: 'Demo' }]))
+  cpSync(previewsFixtureDirectory, localPreviews, { recursive: true })
   const makeId = randomUUID
   const legacyId = makeId()
   const legacyComment = makeId()
@@ -27,7 +26,7 @@ test('legacy migration and versioned review API preserve history, reject stale c
     old.exec(readFileSync('server/migrations/' + name, 'utf8'))
     old.prepare('INSERT INTO migrations VALUES (?)').run(name)
   }
-  old.prepare("INSERT INTO previews (id,name) VALUES ('demo','Demo')").run()
+  old.prepare("INSERT INTO previews (id,name) VALUES ('demo','Retired preview')").run()
   old.prepare(`INSERT INTO projects (id,name,preview_id,created_at,review_status,approved_at,approved_by)
     VALUES (?,'Prior project','demo',?,'approved',?,'Prior reviewer')`).run(legacyId, date, date)
   old.prepare(`INSERT INTO comments (id,project_id,number,author,is_owner,body,created_at)
@@ -94,7 +93,7 @@ test('legacy migration and versioned review API preserve history, reject stale c
     assert.equal(legacy.threads[0].id, legacyComment)
     assert.equal((await db.prepare('SELECT COUNT(*) total FROM approval_decisions').get()).total, 0)
     const legacyPath = '/reviews/' + legacyId
-    const legacyDraft = await staff(legacyPath + '/versions', { name: 'Preserved replacement', previewId: 'demo' }, 201)
+    const legacyDraft = await staff(legacyPath + '/versions', { name: 'Preserved replacement', previewId: 'fixture-page' }, 201)
     await staff(legacyPath + '/versions/' + legacyDraft.id + '/activate', { expectedActive: legacy.version.id })
     const prior = await call(legacyPath + '?version=' + legacy.version.id)
     assert.equal(prior.version.legacyApprovedAt, date)
@@ -102,10 +101,10 @@ test('legacy migration and versioned review API preserve history, reject stale c
     assert.equal(prior.readOnly, true)
     assert.equal((await call(legacyPath)).project.workflow.status, 'awaiting_review')
 
-    const { project } = await staff('/projects', { name: 'Launch', previewId: 'demo' }, 201)
+    const { project } = await staff('/projects', { name: 'Launch', previewId: 'fixture-page' }, 201)
     const projectPath = '/projects/' + project.id
     const path = '/reviews/' + project.id
-    const { project: secondPage } = await staff('/projects', { name: 'Second page', previewId: 'demo', portfolioId: project.portfolioId }, 201)
+    const { project: secondPage } = await staff('/projects', { name: 'Second page', previewId: 'fixture-page', portfolioId: project.portfolioId }, 201)
     const secondPath = '/reviews/' + secondPage.id
     const current = await call(path)
     const version1 = current.version.id
@@ -114,7 +113,7 @@ test('legacy migration and versioned review API preserve history, reject stale c
     const view = () => call(path, { token })
     const firstPreview = (await view()).project.preview.path
     assert.equal((await fetch(origin + firstPreview)).status, 200)
-    const beforeBuild = await (await fetch(origin + firstPreview + 'studio.css')).text()
+    const beforeBuild = await (await fetch(origin + firstPreview + 'fixture.css')).text()
     assert.equal((await fetch(origin + '/previews/_versions/' + version1 + '/' + newToken() + '/')).status, 404)
 
     const required = { versionId: version1, author: 'Untrusted request author', anchor: { elementId: 'hero-heading', x: 50, y: 25 },
@@ -244,16 +243,16 @@ test('legacy migration and versioned review API preserve history, reject stale c
     await staff(path + '/approval/revoke', { versionId: version1, reason: 'Continue testing revision handling' }, 200)
     await staff(path + '/comments/' + feedback.id, { status: 'open', versionId: version1 }, 200, 'PATCH')
 
-    const stylesheet = join(localPreviews, 'demo', 'studio.css')
+    const stylesheet = join(localPreviews, 'fixture-page', 'fixture.css')
     writeFileSync(stylesheet, beforeBuild + '\nbody { background: red }')
-    const draftRequest = { name: 'Updated design', previewId: 'demo', idempotencyKey: makeId() }
+    const draftRequest = { name: 'Updated design', previewId: 'fixture-page', idempotencyKey: makeId() }
     const [next, competing] = await Promise.all([
       staff(path + '/versions', draftRequest, 201),
-      staff(path + '/versions', { name: 'Competing update', previewId: 'demo' }, 201),
+      staff(path + '/versions', { name: 'Competing update', previewId: 'fixture-page' }, 201),
     ])
     assert.equal((await staff(path + '/versions', draftRequest, 201)).id, next.id)
     await staff(path + '/versions', { ...draftRequest, name: 'Different draft' }, 409)
-    assert.equal(await (await fetch(origin + firstPreview + 'studio.css')).text(), beforeBuild)
+    assert.equal(await (await fetch(origin + firstPreview + 'fixture.css')).text(), beforeBuild)
     await staff(path + '/versions/' + next.id + '/activate', { expectedActive: version1 })
     await staff(path + '/versions/' + competing.id + '/activate', { expectedActive: version1 }, 409)
     const historical = await call(path + '?version=' + version1, { token })
@@ -364,7 +363,7 @@ test('legacy migration and versioned review API preserve history, reject stale c
     assert.equal((await importedGuest('/approve', { method: 'POST', body: importedDecision })).workflow.status, 'awaiting_review')
 
     writeFileSync(stylesheet, 'body { background: url(https://outside.invalid/asset.png) }')
-    await staff(path + '/versions', { name: 'Incomplete', previewId: 'demo' }, 422)
+    await staff(path + '/versions', { name: 'Incomplete', previewId: 'fixture-page' }, 422)
     assert.equal((await call(path)).activeVersionId, next.id)
     assert.equal((await db.prepare("SELECT COUNT(*) total FROM audit_events WHERE action = 'version.capture_failed'").get()).total, 1)
     await assert.rejects(db.prepare("UPDATE audit_events SET action = 'tampered'").run(), /append-only/)

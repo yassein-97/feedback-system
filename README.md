@@ -2,6 +2,13 @@
 
 RMC Design Feedback is a single-owner workspace for reviewing landing pages with clients. Projects can group multiple pages, with a separate version, round, approval, and publication record for each page. Clients can open a project overview or a direct page link without entering the staff workspace.
 
+## Frontend structure
+
+- `src/app/` defines the routes, starts the owner session, and loads the dashboard, review screen, and client portal on demand.
+- `src/features/` keeps each workflow’s components, hooks, and styles close to their callers. The preview feature owns the iframe and its annotation overlay.
+- `src/shared/` contains reusable UI, the API client, and polling for visible tabs. The root `shared/` folder contains contracts that both the frontend and the server use.
+- `src/styles/index.css` defines the Tailwind theme and the workspace’s global styles. Use utilities in components and keep feature CSS alongside the feature when it handles browser behavior or integration styles.
+
 ## Local setup
 
 Use Node.js 24.11 or newer in the 24.x release line, and npm. Node supplies the SQLite driver.
@@ -76,7 +83,6 @@ URL projects automatically get a thumbnail from the saved copy. Thumbnails are s
 
    ```json
    [
-     { "id": "demo", "name": "Forma · Furniture studio" },
      { "id": "spring-launch", "name": "Spring launch landing page" }
    ]
    ```

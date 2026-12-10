@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { limits } from '../../../shared/review.ts'
-import { errorMessage } from '../../api.ts'
-import { Dialog } from '../../Dialog.tsx'
-import { Notice } from '../../ui.tsx'
+import { errorMessage } from '../../shared/api/client.ts'
+import { Dialog } from '../../shared/ui/Dialog.tsx'
+import { Notice } from '../../shared/ui/index.ts'
 
 const actions = {
   revoke: { title: 'Revoke approval', description: 'Record why the approval should be revoked.', field: 'Reason' },

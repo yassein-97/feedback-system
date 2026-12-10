@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { BadgeCheck } from 'lucide-react'
-import { errorMessage, request } from '../../api.ts'
-import { Dialog } from '../../Dialog.tsx'
-import { Notice } from '../../ui.tsx'
+import { errorMessage, request } from '../../shared/api/client.ts'
+import { Dialog } from '../../shared/ui/Dialog.tsx'
+import { Notice } from '../../shared/ui/index.ts'
 
 type GoogleSignIn = {
   initialize: (config: {
@@ -102,7 +102,7 @@ export function GoogleIdentityDialog({ path, token, clientId, name, onChange, on
   }
 
   return <Dialog title="Client identity" busy={busy} onClose={onClose}>
-    {name ? <p className="dialog-description identity-connected"><BadgeCheck size={18} aria-hidden="true" />
+    {name ? <p className="dialog-description identity-connected inline-flex items-center gap-1"><BadgeCheck size={18} aria-hidden="true" />
       <span>Posting as <strong>{name}</strong> using your Google profile.</span>
     </p> : <>
       <p className="dialog-description">Use your Google profile name on comments and replies.</p>

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import express from 'express'
 import { performance } from '../server/reporting-metrics.ts'
+import { previewFixtureImage } from './fixtures/registered-preview.mjs'
 
 test('performance samples skip missing review dates and use the first valid final decision', () => {
   const day = (number) => `2026-06-0${number}T00:00:00.000Z`
@@ -62,11 +63,12 @@ test('portfolio requests and staff reports enforce scope, partial approval, arch
 
   try {
     const cookie = (await call('/test-session', { method: 'POST' })).headers.get('set-cookie').split(';')[0]
-    await registerPreviews([{ id: 'demo', name: 'Demo', path: '/previews/demo/' }])
-    const first = await createProject('=Summer', 'demo')
-    const second = await createProject('Mobile landing page', 'demo', first.portfolioId)
-    const draft = await createProject('Unpublished draft', 'demo', first.portfolioId)
-    const other = await createProject('Unrelated page', 'demo')
+    await registerPreviews([{ id: 'fixture-page', name: 'Registered preview fixture', path: '/previews/fixture-page/' }])
+    await db.prepare('UPDATE previews SET thumbnail = ? WHERE id = ?').run(readFileSync(previewFixtureImage), 'fixture-page')
+    const first = await createProject('=Summer', 'fixture-page')
+    const second = await createProject('Mobile landing page', 'fixture-page', first.portfolioId)
+    const draft = await createProject('Unpublished draft', 'fixture-page', first.portfolioId)
+    const other = await createProject('Unrelated page', 'fixture-page')
     assert.equal(first.portfolioId, first.id)
     const appDate = '2026-06-01T00:00:00.000Z'
     const finishedAt = '2026-06-04T00:00:00.000Z'

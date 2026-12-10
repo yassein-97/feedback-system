@@ -1,0 +1,7 @@
+* { box-sizing: border-box; }
+body { margin: 0; color: #182234; background: #fff; font: 16px/1.5 system-ui, sans-serif; }
+header, section { padding: 24px; }
+.hero { min-height: 400px; background: #eff4ff; }
+h1 { max-width: 100%; width: max-content; margin: 0 0 16px; font-size: clamp(30px, 5vw, 52px); line-height: 1.2; }
+img { display: block; margin-top: 16px; }
+#collection { min-height: 440px; }

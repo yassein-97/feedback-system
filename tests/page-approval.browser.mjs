@@ -34,11 +34,11 @@ test('shared reviewers approve the first review and approve a submitted round af
       return result.data
     }
 
-    const { project } = await call(owner, '/projects', { method: 'POST', body: { name: 'Campaign landing', previewId: 'demo' }, expected: 201 })
+    const { project } = await call(owner, '/projects', { method: 'POST', body: { name: 'Campaign landing', previewId: 'fixture-page' }, expected: 201 })
     const { project: initial } = await call(owner, '/projects', { method: 'POST',
       body: { name: 'Campaign offer', previewUrl: publisher + '/campaign-offer', portfolioId: project.portfolioId }, expected: 201 })
     const { project: sibling } = await call(owner, '/projects', { method: 'POST',
-      body: { name: 'Campaign thank-you', previewId: 'demo', portfolioId: project.portfolioId }, expected: 201 })
+      body: { name: 'Campaign thank-you', previewId: 'fixture-page', portfolioId: project.portfolioId }, expected: 201 })
     const portfolio = '/portfolios/' + project.portfolioId
     const { token } = await call(owner, portfolio + '/share', { method: 'POST', body: {}, expected: 201 })
     const toolbar = client.getByRole('region', { name: 'Review controls', exact: true })

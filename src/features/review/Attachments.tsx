@@ -3,10 +3,9 @@ import type { ReactNode } from 'react'
 import { Download, FileText, Paperclip, X } from 'lucide-react'
 import { attachmentLimits, attachmentSize, attachmentType, uploadAttachmentTypes, uploadAttachmentType, hasAttachmentPreview } from '../../../shared/attachments.ts'
 import type { Attachment } from '../../../shared/attachments.ts'
-import { errorMessage, requestBlob } from '../../api.ts'
-import { Notice } from '../../ui.tsx'
+import { errorMessage, requestBlob } from '../../shared/api/client.ts'
+import { Notice } from '../../shared/ui/index.ts'
 import { uploadLimitError } from './attachment-upload.ts'
-import './attachments.css'
 
 const fileKey = (file: File) => JSON.stringify([file.name, file.size, file.lastModified])
 const accepted = Object.keys(uploadAttachmentTypes).map((extension) => '.' + extension).join(',')
@@ -23,13 +22,13 @@ function DraftImage({ file }: { file: File }) {
     element.src = link
     return () => URL.revokeObjectURL(link)
   }, [file])
-  return <img ref={image} className="attachment-image" alt={'Preview of ' + file.name} />
+  return <img ref={image} className="attachment-image block size-[38px] rounded-control bg-surface-raised object-contain" alt={'Preview of ' + file.name} />
 }
 
 function AttachmentRow({ name, size, preview, action }: { name: string; size: number; preview?: ReactNode; action: ReactNode }) {
-  return <div className="attachment-row">
+  return <div className="attachment-row grid grid-cols-[38px_minmax(0,1fr)_34px] items-center gap-2 rounded-panel border border-line bg-white p-[5px] text-ink [&>svg]:justify-self-center">
     {preview ?? <FileText size={20} aria-hidden="true" />}
-    <div className="attachment-label"><strong>{name}</strong><span>{attachmentSize(size)}</span></div>
+    <div className="attachment-label flex flex-col text-[11px]"><strong className="truncate">{name}</strong><span className="text-muted">{attachmentSize(size)}</span></div>
     {action}
   </div>
 }
@@ -76,8 +75,8 @@ export function AttachmentPicker({ files, onChange, disabled, stored, onRemove }
     </button>
   }
 
-  return <div className="attachment-picker">
-    <div className="attachment-drop" data-dragging={dragging}
+  return <div className="attachment-picker mt-1 grid gap-1.5">
+    <div className="attachment-drop flex flex-wrap items-center gap-x-2.5 gap-y-[7px] rounded-panel border border-dashed border-line-strong bg-surface-raised p-[7px] text-[11px] text-muted data-[dragging=true]:border-primary data-[dragging=true]:bg-primary-soft data-[dragging=true]:text-[var(--success)]" data-dragging={dragging}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return
         event.preventDefault()
@@ -93,7 +92,7 @@ export function AttachmentPicker({ files, onChange, disabled, stored, onRemove }
         setDragging(false)
         if (!disabled) add(event.dataTransfer.files)
       }}>
-      <input className="attachment-file-input" aria-label="Select attachments" ref={input} type="file"
+      <input className="attachment-file-input hidden" aria-label="Select attachments" ref={input} type="file"
         accept={accepted} multiple hidden disabled={disabled}
         onChange={(event) => {
           if (event.currentTarget.files) add(event.currentTarget.files)
@@ -105,7 +104,7 @@ export function AttachmentPicker({ files, onChange, disabled, stored, onRemove }
       </button>
       <span id={hintId}>or drop here · {import.meta.env.VITE_RMC_VERCEL ? '3 files, 3.8 MB total' : '3 files, 5 MB each'}</span>
     </div>
-    {total > 0 && <ul className="attachment-list" aria-label="Attachments in this draft">
+    {total > 0 && <ul className="attachment-list mx-0 mt-1.5 mb-px grid list-none gap-[5px] p-0" aria-label="Attachments in this draft">
       {stored?.files.map((attachment) => <li key={attachment.id}>
         <AttachmentRow name={attachment.name} size={attachment.bytes}
           preview={hasAttachmentPreview(attachment.type)
@@ -138,6 +137,7 @@ function StoredAttachmentImage({ attachment, apiPath, token }: AttachmentSource)
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return
       observer.disconnect()
+      // Use the authorized request so guest tokens stay out of image URLs.
       void requestBlob(path, { token, signal: controller.signal }).then((blob) => {
         if (controller.signal.aborted) return
         url = URL.createObjectURL(blob.slice(0, blob.size, type))
@@ -152,7 +152,7 @@ function StoredAttachmentImage({ attachment, apiPath, token }: AttachmentSource)
     }
   }, [path, token, type])
 
-  return <img ref={image} className="attachment-image" src={preview || undefined} alt={'Preview of ' + name} />
+  return <img ref={image} className="attachment-image block size-[38px] rounded-control bg-surface-raised object-contain" src={preview || undefined} alt={'Preview of ' + name} />
 }
 
 function PostedAttachment({ attachment, apiPath, token }: AttachmentSource) {
@@ -179,7 +179,7 @@ function PostedAttachment({ attachment, apiPath, token }: AttachmentSource) {
     }
   }
 
-  return <li className="posted-attachment">
+  return <li className="posted-attachment [&_.notice]:mt-1">
     <AttachmentRow name={name} size={bytes}
       preview={hasAttachmentPreview(type) ? <StoredAttachmentImage attachment={attachment} apiPath={apiPath} token={token} /> : undefined}
       action={<button type="button" className="icon-button" aria-label={'Download ' + name} disabled={busy} onClick={download}>
@@ -190,7 +190,7 @@ function PostedAttachment({ attachment, apiPath, token }: AttachmentSource) {
 }
 
 export function PostedAttachments({ files, apiPath, token }: StoredAttachments) {
-  return files.length > 0 && <ul className="attachment-list" aria-label="Comment attachments">
+  return files.length > 0 && <ul className="attachment-list mx-0 mt-1.5 mb-px grid list-none gap-[5px] p-0" aria-label="Comment attachments">
     {files.map((attachment) => <PostedAttachment key={attachment.id} attachment={attachment} apiPath={apiPath} token={token} />)}
   </ul>
 }

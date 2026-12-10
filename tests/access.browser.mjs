@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { credentials, withBrowserServer } from './browser-server.mjs'
+import { previewFixtureImage } from './fixtures/registered-preview.mjs'
 
 function requestInPage(page, path, { method = 'GET', token, data } = {}) {
   return page.evaluate(async ({ path, method, token, data }) => {
@@ -30,7 +31,7 @@ test('password-protected reviews isolate links, reject a forwarded unlock, and r
 
     const write = (path, data) => requestInPage(owner, '/api' + path, { method: 'POST', data })
     async function createPage(name, portfolioId) {
-      const result = await write('/projects', { previewId: 'demo', name, portfolioId })
+      const result = await write('/projects', { previewId: 'fixture-page', name, portfolioId })
       assert.equal(result.status, 201, result.text)
       return JSON.parse(result.text).project.id
     }
@@ -63,7 +64,7 @@ test('password-protected reviews isolate links, reject a forwarded unlock, and r
     await guest.getByLabel('Review password').fill(password)
     await guest.getByLabel('Review password').press('Enter')
     await guest.getByRole('main', { name: 'Alpha preview', exact: true }).waitFor()
-    await guest.frameLocator('iframe').getByRole('heading', { name: /room to slow down/i }).waitFor()
+    await guest.frameLocator('iframe').getByRole('heading', { name: 'Registered preview fixture' }).waitFor()
     await guest.reload()
     await guest.getByRole('main', { name: 'Alpha preview', exact: true }).waitFor()
     assert.equal(await guest.getByRole('button', { name: 'Approve Page', exact: true }).isEnabled(), true)
@@ -107,7 +108,7 @@ test('password-protected reviews isolate links, reject a forwarded unlock, and r
     assert.equal(await body.inputValue(), 'Keep this draft after a rejected image.')
     assert.equal(JSON.parse((await readGuest(reviewApi)).text).threads.length, 0)
     await draft.getByRole('button', { name: 'Remove broken.png' }).click()
-    await draft.getByLabel('Select attachments').setInputFiles('previews/demo/lounge.jpg')
+    await draft.getByLabel('Select attachments').setInputFiles(previewFixtureImage)
     await body.fill('  ')
     assert.equal(await save.isEnabled(), false)
     assert.equal(JSON.parse((await readGuest(reviewApi)).text).threads.length, 0)
@@ -118,7 +119,7 @@ test('password-protected reviews isolate links, reject a forwarded unlock, and r
     assert.equal(posts.length, 1)
     assert.equal(posts[0].body, 'The replacement image is attached.')
     assert.equal(posts[0].author, clientName)
-    assert.equal(posts[0].attachments[0].name, 'lounge.jpg')
+    assert.equal(posts[0].attachments[0].name, 'sample.jpg')
     const attachment = '/attachments/' + posts[0].attachments[0].id
     assert.equal((await readGuest(reviewApi + attachment)).status, 200)
     const staffReview = await ownerContext.newPage()

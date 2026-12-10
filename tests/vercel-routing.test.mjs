@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { scryptSync } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import ts from 'typescript'
+import { previewsFixtureDirectory } from './fixtures/registered-preview.mjs'
 
 test('the compiled Vercel function imports the emitted JavaScript app', () => {
   const { config } = ts.readConfigFile('tsconfig.json', ts.sys.readFile)
@@ -30,7 +31,7 @@ test('the Vercel function keeps API sessions and protected preview paths on the 
   const salt = Buffer.alloc(16, 5)
   Object.assign(process.env, {
     VERCEL: '', TURSO_DATABASE_URL: '', TURSO_AUTH_TOKEN: '', NODE_ENV: 'production',
-    STORAGE_DIR: storage, PREVIEWS_DIR: 'previews', APP_ORIGIN: origin, OWNER_NAME: 'Test owner',
+    STORAGE_DIR: storage, PREVIEWS_DIR: previewsFixtureDirectory, APP_ORIGIN: origin, OWNER_NAME: 'Test owner',
     OWNER_EMAIL: 'test-owner@example.test', OWNER_PASSWORD_HASH: `scrypt:${salt.toString('hex')}:${scryptSync(password, salt, 64).toString('hex')}`,
   })
 
@@ -43,7 +44,7 @@ test('the Vercel function keeps API sessions and protected preview paths on the 
 
     const call = (path, options) => fetch(`${origin}/api/rmc?${new URLSearchParams({ __rmc_path: path })}`, options)
     assert.deepEqual(await (await call('/api/health')).json(), { status: 'ok' })
-    assert.equal((await call('/previews/demo/')).status, 404)
+    assert.equal((await call('/previews/fixture-page/')).status, 404)
     assert.equal((await call('/index.html')).status, 404)
 
     const signIn = { method: 'POST', body: JSON.stringify({ email: process.env.OWNER_EMAIL, password }) }
@@ -54,13 +55,16 @@ test('the Vercel function keeps API sessions and protected preview paths on the 
     const authorized = { headers: { Cookie: cookie } }
     assert.deepEqual(await (await call('/api/session', authorized)).json(), { owner: { name: 'Test owner' } })
 
-    const preview = await call('/previews/demo/', authorized)
+    assert.equal((await call('/previews/demo/', authorized)).status, 404)
+    assert.deepEqual(JSON.parse(await readFile(new URL('../previews/registry.json', import.meta.url), 'utf8')), [])
+
+    const preview = await call('/previews/fixture-page/', authorized)
     assert.equal(preview.status, 200)
     assert.match(preview.headers.get('cache-control'), /no-store/)
-    assert.match(await preview.text(), /Forma/)
-    const stylesheet = await call('/previews/demo/studio.css', authorized)
+    assert.match(await preview.text(), /Registered preview fixture/)
+    const stylesheet = await call('/previews/fixture-page/fixture.css', authorized)
     assert.match(stylesheet.headers.get('content-type'), /text\/css/)
-    assert.equal((await call('/previews/demo/%2e%2e/registry.json', authorized)).status, 404)
+    assert.equal((await call('/previews/fixture-page/%2e%2e/registry.json', authorized)).status, 404)
   } finally {
     await new Promise((resolve) => server.close(resolve))
     await closeDatabase?.()

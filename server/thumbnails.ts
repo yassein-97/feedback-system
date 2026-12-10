@@ -114,7 +114,7 @@ function enqueue<T>(work: () => Promise<T>) {
   return result
 }
 
-export function captureThumbnail(html: string, sourceOrigin: string) {
+function captureThumbnail(html: string, sourceOrigin: string) {
   return enqueue(() => capture(html, sourceOrigin)).catch((error: Error) => {
     console.warn('Could not create a project thumbnail:', error.message.split('\n')[0])
     return null
@@ -179,6 +179,7 @@ export function scheduleThumbnailCapture(work: () => Promise<void>) {
 export async function ensureProjectThumbnail(projectId: string) {
   const project = await findProjectThumbnail(projectId)
   if (!project) return null
+  // A visible card can generate a missing image for an older project on demand.
   if (project.missing_version_id) {
     await captureVersionThumbnail(project.missing_version_id)
   } else if (!project.thumbnail && project.has_snapshot) {

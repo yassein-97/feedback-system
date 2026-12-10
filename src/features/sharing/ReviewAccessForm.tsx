@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { errorMessage, request } from '../../api.ts'
-import { Brand, Notice } from '../../ui.tsx'
+import { errorMessage, request } from '../../shared/api/client.ts'
+import { Brand, Notice } from '../../shared/ui/index.ts'
+import { Button } from '../../shared/ui/Button.tsx'
 
 export function ReviewAccessForm({ path, token, onUnlocked }: {
   path: string; token: string; onUnlocked: () => void
@@ -32,7 +33,7 @@ export function ReviewAccessForm({ path, token, onUnlocked }: {
         <input name="password" type="password" autoComplete="current-password" required maxLength={128} disabled={busy} />
       </label>
       {error && <Notice message={error} />}
-      <button className="button button-primary" disabled={busy}>{busy ? 'Unlocking…' : 'Unlock review'}</button>
+      <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Unlocking…' : 'Unlock review'}</Button>
     </form>
   </main>
 }

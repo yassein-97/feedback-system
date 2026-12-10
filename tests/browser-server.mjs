@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
+import { previewsFixtureDirectory } from './fixtures/registered-preview.mjs'
 
 export const credentials = { email: 'browser-owner@example.test', password: 'Temporary browser test password' }
 
@@ -37,7 +38,7 @@ export async function withBrowserServer(work, { serverImport, importOrigins = ''
       NODE_ENV: 'production', APP_ORIGIN: origin, API_PORT: String(port), API_HOST: '127.0.0.1',
       OWNER_EMAIL: credentials.email, OWNER_NAME: 'Browser QA',
       OWNER_PASSWORD_HASH: 'scrypt:' + salt.toString('hex') + ':' + digest.toString('hex'),
-      STORAGE_DIR: storage, PREVIEWS_DIR: 'previews', PREVIEW_IMPORT_ORIGINS: importOrigins, GOOGLE_CLIENT_ID: googleClientId,
+      STORAGE_DIR: storage, PREVIEWS_DIR: previewsFixtureDirectory, PREVIEW_IMPORT_ORIGINS: importOrigins, GOOGLE_CLIENT_ID: googleClientId,
       TRUST_PROXY: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],

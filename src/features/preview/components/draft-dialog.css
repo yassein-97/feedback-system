@@ -1,0 +1,33 @@
+.comment-draft {
+  width: min(340px, calc(100vw - 16px)); max-height: calc(100dvh - 16px);
+  padding: 12px; border-color: var(--primary);
+}
+.comment-draft[open] { animation: none; }
+.comment-draft::backdrop { background: transparent; }
+.comment-draft h2 { margin-bottom: 8px; }
+.comment-draft .draft-options { display: contents; }
+@media (max-width: 640px), (pointer: coarse) {
+  .preview-viewports button { min-height: 44px; padding-inline: 6px; }
+  .preview-draft-recovery .button { min-height: 44px; }
+}
+@media (max-width: 640px), (orientation: landscape) and (max-width: 960px) and (max-height: 500px) and (pointer: coarse) {
+  .comment-draft { top: 50%; left: 50%; width: calc(100vw - 24px); transform: translate(-50%, -50%); }
+  .comment-draft[open] { display: flex; flex-direction: column; overflow: hidden; }
+  .comment-draft::backdrop { background: color-mix(in srgb, var(--ink) 32%, transparent); }
+  .comment-draft .message-label, .comment-draft[data-compact] :is(h2, .anchor-state:not([role])) {
+    position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .comment-draft .message-form { min-height: 0; grid-template-rows: minmax(56px, auto) minmax(0, auto) auto; }
+  .comment-draft textarea { min-height: 56px; font-size: 16px; resize: none; }
+  .comment-draft .draft-options {
+    display: grid; align-content: start; gap: 5px; min-height: 0; overflow: auto; overscroll-behavior: contain;
+    margin-inline: -3px; padding-inline: 3px;
+  }
+  .comment-draft .draft-options > .notice { grid-row: 1; margin-top: 0; }
+  .comment-draft[data-compact] { padding-block: 8px; }
+  .comment-draft[data-compact] .message-form { gap: 4px; grid-template-rows: minmax(48px, auto) minmax(0, auto) auto; }
+  .comment-draft[data-compact] textarea { min-height: 48px; padding-block: 6px; }
+  .comment-draft[data-compact] .anchor-state[role] { margin-block: 0 4px; }
+  .comment-draft .button, .comment-draft .request-change { min-height: 44px; }
+  .comment-draft .message-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

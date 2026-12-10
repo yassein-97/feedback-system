@@ -1,10 +1,9 @@
 import { Router } from 'express'
 import type { RequestHandler } from 'express'
 import { randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
 import { recordAudit } from './audit.ts'
 import { isOwner } from './auth.ts'
-import { ownerName, previewsDir } from './config.ts'
+import { ownerName } from './config.ts'
 import { createProject, db, findProject, insertImportedPage, transaction } from './database.ts'
 import type { ImportedPreview } from './database.ts'
 import { ApiError } from './http.ts'
@@ -157,7 +156,7 @@ export async function portfolioReview(id: string): Promise<PortfolioReview> {
       v.number AS versionNumber, v.name AS versionName, pv.source_url AS sourceUrl,
       p.deployed_version_id IS NOT NULL AS deployed,
       (pv.thumbnail IS NOT NULL OR (pv.source_url IS NOT NULL AND pv.snapshot_html IS NOT NULL)
-        OR pv.id = 'demo' OR v.artifact_id IS NOT NULL) AS hasThumbnail,
+        OR v.artifact_id IS NOT NULL) AS hasThumbnail,
       (SELECT COUNT(*) FROM comments c WHERE c.project_id = p.id AND c.deleted_at IS NULL
         AND (c.version_id = v.id OR EXISTS (
           SELECT 1 FROM version_feedback vf WHERE vf.version_id = v.id AND vf.comment_id = c.id
@@ -234,11 +233,10 @@ portfolioRouter.get('/portfolios/:portfolioId/review', async (req, res) => {
 portfolioRouter.get('/portfolios/:portfolioId/review/:projectId/thumbnail', async (req, res) => {
   const portfolioId = await requirePortfolioGrant(req)
   const pageId = idField(req.params.projectId)
-  const page = await db.prepare(`SELECT preview_id FROM projects WHERE id = ? AND portfolio_id = ?
+  const page = await db.prepare(`SELECT 1 FROM projects WHERE id = ? AND portfolio_id = ?
     AND archived_at IS NULL AND deleted_at IS NULL AND active_version_id IS NOT NULL`).get(pageId, portfolioId)
   if (!page) throw new ApiError(404, 'Thumbnail not found.')
   const image = await ensureProjectThumbnail(pageId)
-  if (image) { res.attachment('preview.jpg').type('jpeg').send(Buffer.from(image)); return }
-  if (page.preview_id === 'demo') { res.attachment('preview.jpg').sendFile(resolve(previewsDir, 'demo', 'lounge.jpg')); return }
-  throw new ApiError(404, 'Thumbnail not found.')
+  if (!image) throw new ApiError(404, 'Thumbnail not found.')
+  res.attachment('preview.jpg').type('jpeg').send(Buffer.from(image))
 })

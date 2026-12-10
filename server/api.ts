@@ -1,6 +1,5 @@
 import { Router } from 'express'
 import type { Request, RequestHandler, Response } from 'express'
-import { resolve } from 'node:path'
 import { rateLimit } from 'express-rate-limit'
 import { sharedRateLimits } from './rate-limit-store.ts'
 import type { Anchor, ReviewContext } from '../shared/review.ts'
@@ -8,7 +7,7 @@ import { limits } from '../shared/review.ts'
 import { isReviewAnchor, isReviewContext } from '../shared/review-context.ts'
 import { attachmentLimits } from '../shared/attachments.ts'
 import { closeSession, cookieToken, guestIdentity, hash, isOwner, openSession, passwordMatches } from './auth.ts'
-import { googleClientId, importOrigins, loadPreviews, ownerEmail, ownerName, previewsDir } from './config.ts'
+import { googleClientId, importOrigins, loadPreviews, ownerEmail, ownerName } from './config.ts'
 import { addComment, addReply, changeMessage, createProject, db, findAttachment, findProject, insertImportedPage, listProjects, listThreads, registerPreviews, renameProject, reviewAuthor, reviewClientName, transaction, viewerActor } from './database.ts'
 import type { ReviewViewer } from './database.ts'
 import { readCommentFiles, uploadedAttachments } from './attachments.ts'
@@ -250,12 +249,9 @@ api.post('/projects', requireOwner, async (req, res) => {
 })
 
 api.get('/projects/:projectId/thumbnail', requireOwner, async (req, res) => {
-  const id = resourceId(req.params.projectId)
-  const image = await ensureProjectThumbnail(id)
-  if (image) { res.type('jpeg').send(Buffer.from(image)); return }
-  const demo = await db.prepare("SELECT 1 FROM projects WHERE id = ? AND preview_id = 'demo' AND deleted_at IS NULL").get(id)
-  if (demo) { res.sendFile(resolve(previewsDir, 'demo', 'lounge.jpg')); return }
-  throw new ApiError(404, 'Thumbnail not found.')
+  const image = await ensureProjectThumbnail(resourceId(req.params.projectId))
+  if (!image) throw new ApiError(404, 'Thumbnail not found.')
+  res.type('jpeg').send(Buffer.from(image))
 })
 
 api.patch('/projects/:projectId', requireOwner, async (req, res) => {

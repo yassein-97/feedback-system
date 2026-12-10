@@ -19,7 +19,7 @@ test('a client link groups multiple projects and only grants access to the selec
       const response = await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body) })
       return { status: response.status, data: await response.json() }
-    }, { name, portfolioId, ...(previewUrl ? { previewUrl } : { previewId: 'demo' }) }).then(({ status, data }) => {
+    }, { name, portfolioId, ...(previewUrl ? { previewUrl } : { previewId: 'fixture-page' }) }).then(({ status, data }) => {
       assert.equal(status, 201, JSON.stringify(data))
       return data.project
     })

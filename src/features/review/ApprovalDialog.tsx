@@ -1,9 +1,10 @@
+import { ReviewCheckbox } from './components/ReviewCheckbox.tsx'
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Check } from 'lucide-react'
-import { errorMessage } from '../../api.ts'
-import { Dialog } from '../../Dialog.tsx'
-import { Notice } from '../../ui.tsx'
+import { errorMessage } from '../../shared/api/client.ts'
+import { Dialog } from '../../shared/ui/Dialog.tsx'
+import { Notice } from '../../shared/ui/index.ts'
 
 export function ApprovalDialog({ project, author, optionalOpen, onApprove, onClose }: {
   project: string; author: string; optionalOpen: number
@@ -36,10 +37,9 @@ export function ApprovalDialog({ project, author, optionalOpen, onApprove, onClo
     <p className="dialog-description">Approve <strong>{project}</strong> for this review round.</p>
     <form className="form-stack" onSubmit={submit}>
       <p>Approving as <strong>{author}</strong></p>
-      {optionalOpen > 0 && <label className="request-change">
-        <input type="checkbox" name="acknowledge" required disabled={busy} onChange={() => setKey(crypto.randomUUID())} />
+      {optionalOpen > 0 && <ReviewCheckbox name="acknowledge" required disabled={busy} onChange={() => setKey(crypto.randomUUID())}>
         I acknowledge {optionalOpen} open {optionalOpen === 1 ? 'comment' : 'comments'} that {optionalOpen === 1 ? 'does' : 'do'} not block approval.
-      </label>}
+      </ReviewCheckbox>}
       {error && <Notice message={error} />}
       <footer className="dialog-actions">
         <button type="button" className="button" onClick={onClose} disabled={busy}>Cancel</button>

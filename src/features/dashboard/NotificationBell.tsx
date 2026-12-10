@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
 import type { Notifications } from '../../../shared/workflow.ts'
-import { errorMessage, request } from '../../api.ts'
-import { Dialog } from '../../Dialog.tsx'
-import { Notice } from '../../ui.tsx'
-import { useVisiblePolling } from '../../useVisiblePolling.ts'
+import { errorMessage, request } from '../../shared/api/client.ts'
+import { Dialog } from '../../shared/ui/Dialog.tsx'
+import { Notice } from '../../shared/ui/index.ts'
+import { useVisiblePolling } from '../../shared/hooks/useVisiblePolling.ts'
 import { ActivityList } from './ActivityList.tsx'
 import type { OpenReview } from './ActivityList.tsx'
-import './activity.css'
 
 export function NotificationBell({ onOpenReview }: { onOpenReview: OpenReview }) {
   const [snapshot, setSnapshot] = useState<Notifications>()
@@ -70,16 +69,19 @@ export function NotificationBell({ onOpenReview }: { onOpenReview: OpenReview })
   }
 
   return <>
-    <button type="button" className="icon-button notification-bell" data-tooltip="Notifications"
+    <button type="button" className="icon-button notification-bell mx-[3px]" data-tooltip="Notifications"
       aria-label={unread ? 'Notifications, ' + unread + ' unread' : 'Notifications'}
       aria-haspopup="dialog" onClick={openNotifications}>
       <Bell size={18} aria-hidden="true" />
-      {unread > 0 && <span className="notification-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+      {unread > 0 && <span className="absolute -right-[5px] -top-[6px] grid h-[19px] min-w-[19px] place-items-center rounded-full border border-white bg-primary px-[4px] text-[10px] font-[750] text-white"
+        aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
     </button>
-    <span className="status-announcement" role="status">
+    <span className="sr-only" role="status">
       {alert || (unread > 0 ? unread + (unread === 1 ? ' unread client comment' : ' unread client comments') : '')}
     </span>
-    {alert && !open && <button type="button" className="notification-preview" onClick={openNotifications}>
+    {alert && !open && <button type="button"
+      className="notification-preview fixed right-[13px] top-[75px] z-[7] flex max-w-[min(340px,calc(100vw-26px))] items-center gap-[8px] rounded-panel border border-line-strong bg-white px-[13px] py-[10px] text-left text-[12px] font-[650] text-ink shadow-float [animation:rmc-appear_.17s_ease-out_both] [overflow-wrap:anywhere]"
+      onClick={openNotifications}>
       <Bell size={16} aria-hidden="true" />{alert}
     </button>}
     {open && <Dialog title="Notifications" busy={busy} onClose={() => setOpen(false)}>

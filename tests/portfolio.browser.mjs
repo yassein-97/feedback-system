@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
 import { credentials, withBrowserServer } from './browser-server.mjs'
+import { previewFixtureImage } from './fixtures/registered-preview.mjs'
 
 test('staff manage multiple pages and see a scoped report and audit through the production UI', { timeout: 60_000 }, async () => {
   await withBrowserServer(async ({ browser, origin, serverLog }) => {
@@ -48,7 +49,7 @@ test('staff manage multiple pages and see a scoped report and audit through the 
         const response = await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body) })
         return { status: response.status, body: await response.text() }
-      }, { previewId: 'demo', name, portfolioId })
+      }, { previewId: 'fixture-page', name, portfolioId })
       assert.equal(result.status, 201, result.body)
       return JSON.parse(result.body).project
     }
@@ -59,7 +60,7 @@ test('staff manage multiple pages and see a scoped report and audit through the 
     for (const project of [existing, renewal]) {
       const result = await owner.evaluate(async ({ id, name }) => {
         const response = await fetch('/api/portfolios/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, clientName: 'Forma Studio' }) })
+          body: JSON.stringify({ name, clientName: 'Fixture Client' }) })
         return { status: response.status, body: await response.text() }
       }, { id: project.portfolioId, name: project.name })
       assert.equal(result.status, 200, result.body)
@@ -69,8 +70,8 @@ test('staff manage multiple pages and see a scoped report and audit through the 
     const renewalGroup = owner.getByRole('region', { name: 'Renewal campaign', exact: true })
     const launchPages = launchGroup.getByRole('table', { name: 'Landing pages for Team launch', exact: true })
     const renewalPages = renewalGroup.getByRole('table', { name: 'Landing pages for Renewal campaign', exact: true })
-    await launchGroup.getByText('Forma Studio', { exact: true }).waitFor()
-    await renewalGroup.getByText('Forma Studio', { exact: true }).waitFor()
+    await launchGroup.getByText('Fixture Client', { exact: true }).waitFor()
+    await renewalGroup.getByText('Fixture Client', { exact: true }).waitFor()
     await launchGroup.getByText('3 landing pages', { exact: true }).waitFor()
     await renewalGroup.getByText('1 landing page', { exact: true }).waitFor()
     assert.equal(await launchPages.getByRole('button', { name: /^Open Page for/ }).count(), 3)
@@ -129,7 +130,7 @@ test('staff manage multiple pages and see a scoped report and audit through the 
     }
     assert.ok(thumbnail, `The activated version produced a thumbnail (last status ${lastStatus}).\n${serverLog()}`)
     assert.deepEqual([...thumbnail.subarray(0, 3)], [0xff, 0xd8, 0xff])
-    assert.notDeepEqual(thumbnail, await readFile('previews/demo/lounge.jpg'))
+    assert.notDeepEqual(thumbnail, await readFile(previewFixtureImage))
     const guestThumbnail = await guestContext.request.get(origin + '/api/portfolios/' + portfolioId + '/review/'
       + portfolioId + '/thumbnail', { headers: { Authorization: 'Bearer ' + new URL(url).hash.slice(1) } })
     assert.deepEqual(await guestThumbnail.body(), thumbnail)

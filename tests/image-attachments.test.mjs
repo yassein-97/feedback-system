@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { crc32, deflateSync } from 'node:zlib'
 import { validImageAttachment, uploadedAttachments } from '../server/attachments.ts'
 import { uploadAttachmentType } from '../shared/attachments.ts'
+import { previewFixtureImage } from './fixtures/registered-preview.mjs'
 
 function pngChunk(type, data) {
   const chunk = Buffer.alloc(12 + data.length)
@@ -22,7 +23,7 @@ const png = Buffer.concat([
 ])
 const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
 const webp = Buffer.from('UklGRkQAAABXRUJQVlA4WAoAAAAQAAAAAQAAAQAAQUxQSAUAAAAAAAAAAABWUDggGAAAADABAJ0BKgIAAgABQCYlpAADcAD+/TZoAA==', 'base64')
-const jpg = readFileSync(new URL('../previews/demo/lounge.jpg', import.meta.url))
+const jpg = readFileSync(previewFixtureImage)
 
 test('uploaded raster images must have matching, bounded signatures and structure', () => {
   assert.equal(validImageAttachment(png, 'image/png'), true)

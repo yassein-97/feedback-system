@@ -1,10 +1,11 @@
+import { ReviewCheckbox } from './components/ReviewCheckbox.tsx'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { BadgeCheck, Check, CornerDownRight } from 'lucide-react'
 import { limits } from '../../../shared/review.ts'
 import { attachmentLimits } from '../../../shared/attachments.ts'
-import { errorMessage } from '../../api.ts'
-import { Notice } from '../../ui.tsx'
+import { errorMessage } from '../../shared/api/client.ts'
+import { Notice } from '../../shared/ui/index.ts'
 import { AttachmentPicker } from './Attachments.tsx'
 import { uploadLimitError } from './attachment-upload.ts'
 import type { AttachmentEdit, StoredAttachments } from './Attachments.tsx'
@@ -52,6 +53,7 @@ export function MessageForm({ kind, guest, initialBody, attachments, recovered, 
   useEffect(() => () => captureRequest.current?.abort(), [])
 
   function update(changes: Partial<CommentText>) {
+    // Keep the same key for retries, and start a new attempt after an edit.
     const next = { ...content, ...changes, idempotencyKey: crypto.randomUUID() }
     setContent(next)
     onDraftChange?.(next)
@@ -110,21 +112,21 @@ export function MessageForm({ kind, guest, initialBody, attachments, recovered, 
       onRemove={(id) => setRemoveIds((current) => [...current, id])} />}
     {captureScreenshot && files.length < attachmentLimits.count && <button type="button" className="button button-small"
       disabled={busy || capturing} onClick={takeScreenshot}>Capture preview screenshot</button>}
-    {drafting && guest && <label className="request-change">
-      <input type="checkbox" checked={requestsChange} disabled={busy || capturing} onChange={(event) => update({ requestsChange: event.target.checked })} />
+    {drafting && guest && <ReviewCheckbox checked={requestsChange} disabled={busy || capturing}
+      onChange={(event) => update({ requestsChange: event.currentTarget.checked })}>
       Request a change
-    </label>}
+    </ReviewCheckbox>}
     {error && <Notice message={error} />}
   </>
 
-  return <form className={'message-form message-form-' + kind} onSubmit={submit} aria-label={'Write a ' + kind}
+  return <form className={`message-form message-form-${kind} grid gap-[5px]`} onSubmit={submit} aria-label={'Write a ' + kind}
     onKeyDown={(event) => {
       if (event.key === 'Escape' && onCancel && !busy) {
         event.preventDefault()
         onCancel()
       }
     }}>
-    {!drafting && guest && (guest.name || guest.onGoogle) && <div className="composer-identity">
+    {!drafting && guest && (guest.name || guest.onGoogle) && <div className="composer-identity flex flex-wrap items-center gap-x-[9px] gap-y-[5px] text-[11px] text-muted empty:hidden">
       {guest.name && <span>{guest.google && <BadgeCheck size={14} aria-hidden="true" />}
         Posting as <strong>{guest.name}</strong></span>}
       {guest.onGoogle && <button type="button" className="thread-select" onClick={guest.onGoogle} disabled={busy || capturing}>
@@ -136,7 +138,7 @@ export function MessageForm({ kind, guest, initialBody, attachments, recovered, 
       placeholder={kind === 'comment' ? 'What should change here?' : 'Write a reply…'}
       rows={kind === 'comment' ? 4 : 3} maxLength={limits.message} required={needsText} disabled={busy || capturing} />
     {draftDialog ? <div className="draft-options">{options}</div> : options}
-    <div className="message-actions">
+    <div className="message-actions mt-[3px] flex flex-wrap justify-end gap-[5px]">
       {onCancel && <button className="button button-small" type="button" onClick={onCancel} disabled={busy}>Cancel</button>}
       <button className="button button-primary button-small" type="submit" disabled={busy || capturing || (!text && needsText)}>
         {canAttach ? <Check size={15} aria-hidden="true" /> : <CornerDownRight size={15} aria-hidden="true" />}

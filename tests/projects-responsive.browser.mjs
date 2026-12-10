@@ -32,7 +32,7 @@ test('project controls and page actions work on phones while desktop retains the
         const response = await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(data) })
         return { status: response.status, data: await response.json() }
-      }, { previewId: 'demo', name, portfolioId })
+      }, { previewId: 'fixture-page', name, portfolioId })
       assert.equal(result.status, 201, JSON.stringify(result.data))
       return result.data.project
     }

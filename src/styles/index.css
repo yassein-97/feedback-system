@@ -1,0 +1,151 @@
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source('../');
+
+@theme inline {
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-nav-surface: var(--nav-surface);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-active: var(--primary-active);
+  --color-primary-soft: var(--primary-soft);
+  --color-secondary: var(--secondary);
+  --color-secondary-soft: var(--secondary-soft);
+  --color-success: var(--success);
+  --color-selection: var(--selection);
+  --color-selection-soft: var(--selection-soft);
+  --color-selection-border: var(--selection-border);
+  --color-selection-hover: var(--selection-hover);
+  --color-focus: var(--focus);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+}
+
+@theme static {
+  --spacing: 4px;
+  --radius-control: 4px;
+  --radius-panel: 6px;
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 7%), 0 1px 2px rgb(0 0 0 / 6%), 0 0 1px rgb(0 0 0 / 5%);
+  --shadow-toolbar: 0 0 1px 1px rgb(0 0 0 / .05), 0 1px 2px -2px rgb(0 0 0 / .06), 0 1px 3px rgb(0 0 0 / .07);
+  --shadow-button: 0 1px 2px rgb(71 85 105 / .1);
+  --shadow-float: 0 4px 6px -1px rgb(0 0 0 / .1), 0 2px 4px -2px rgb(0 0 0 / .1);
+}
+
+:root {
+  font: 14px/1.5 var(--font-sans);
+  color: var(--ink);
+  background: var(--surface);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --font-sans: InterDisplay, ui-sans-serif, system-ui, sans-serif;
+  --ink: #18181b;
+  --muted: #737373;
+  --line: #e5e5e5;
+  --line-strong: #d4d4d8;
+  --white: #fff;
+  --surface: #f5f5f6;
+  --surface-raised: #f5f5f6;
+  --nav-surface: #1e293b;
+  --primary: #15803d;
+  --primary-hover: #166534;
+  --primary-active: #14532d;
+  --primary-soft: #f0fdf4;
+  --secondary: #22c55e;
+  --secondary-soft: #dcfce7;
+  --success: #166534;
+  --selection: #1d4ed8;
+  --selection-soft: #eff6ff;
+  --selection-border: #93c5fd;
+  --selection-hover: #dbeafe;
+  --focus: #22c55e;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+}
+@layer base {
+  * { box-sizing: border-box; }
+  body { margin: 0; min-width: 300px; }
+  button, input, select, textarea { font: inherit; }
+  button { color: inherit; cursor: pointer; }
+  button:is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: .55; }
+  a { color: inherit; }
+  h1, h2, h3, p { margin: 0; }
+  button, a, input, textarea, select, summary { -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+  svg { flex: none; }
+}
+
+@layer components {
+  .button, .icon-button {
+    @apply inline-flex items-center justify-center rounded-control border border-line-strong bg-white text-ink no-underline;
+    transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s;
+  }
+  .button { @apply min-h-[38px] gap-1 px-4 text-[14px]/[1.25] font-bold shadow-button; }
+  .button:not(:disabled, [aria-disabled="true"]):hover, .icon-button:not(:disabled, [aria-disabled="true"]):hover { @apply bg-surface-raised; }
+  .button-small { @apply min-h-[34px] px-[11px] text-[13px]; }
+  .button-primary { @apply border-primary bg-primary text-white; }
+  .button-primary:not(:disabled, [aria-disabled="true"]):hover { @apply border-primary-hover bg-primary-hover; }
+  .button-primary:not(:disabled, [aria-disabled="true"]):active { @apply border-primary-active bg-primary-active; }
+  .button-danger { @apply text-danger; }
+  .button-destructive { @apply border-danger bg-danger text-white; }
+  .button-destructive:not(:disabled):hover { @apply border-[#991b1b] bg-[#991b1b]; }
+  .icon-button { @apply relative size-9 shrink-0 p-0; }
+}
+.icon-button[data-tooltip]::after {
+  position: absolute; z-index: 6; top: calc(100% + 7px); right: 0; width: max-content;
+  padding: 4px 8px; border-radius: var(--radius-control); background: #27272a; color: var(--white);
+  font-size: 11px; font-weight: 550; content: attr(data-tooltip); opacity: 0; pointer-events: none;
+  transform: translateY(-3px); transition: opacity .15s, transform .15s;
+}
+.icon-button[data-tooltip]:focus-visible::after { opacity: 1; transform: translateY(0); }
+@media (hover: hover) {
+  .icon-button[data-tooltip]:hover::after { opacity: 1; transform: translateY(0); }
+}
+
+.standalone { min-height: 100svh; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 18px; max-width: 600px; margin: auto; padding: 30px; }
+.standalone h1 { color: var(--ink); font-size: 24px; line-height: 1.35; font-weight: 600; letter-spacing: -.025em; }
+.standalone > p { color: var(--muted); }
+@layer components {
+  .form-stack { @apply grid gap-4; }
+}
+@layer base {
+  label { display: grid; gap: 6px; color: var(--ink); font-size: 14px; font-weight: 500; }
+  input, select, textarea { display: block; width: 100%; min-width: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-control); background: var(--white); color: var(--ink); transition: border-color .15s, box-shadow .15s; }
+  input, select { min-height: 38px; padding: 7px 10px; }
+  textarea { padding: 10px 11px; resize: vertical; min-height: 64px; }
+  input::placeholder, textarea::placeholder { color: #71717a; }
+  input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 1px; }
+}
+.search-field input::-webkit-search-cancel-button { display: none; }
+.pin-label { display: inline-grid; width: 25px; height: 25px; flex: none; place-items: center; background: var(--primary); color: var(--white); border-radius: var(--radius-panel); font-size: 12px; line-height: 1; font-weight: 700; }
+
+@layer components {
+  .segments { @apply inline-flex items-center gap-0.5 rounded-panel border border-line bg-surface-raised p-0.5; }
+  .segments button {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-control border border-transparent bg-transparent px-2.5 py-1.5 text-[12px] font-semibold whitespace-nowrap text-muted transition-colors duration-150;
+  }
+  .segments button:hover { @apply bg-surface text-ink; }
+  .segments button[aria-pressed="true"] { @apply border-line bg-white text-ink shadow-card; }
+}
+
+dialog { width: min(502px, calc(100% - 30px)); max-height: calc(100dvh - 36px); padding: 20px; color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--white); box-shadow: var(--shadow-float); }
+dialog[open] { animation: rmc-appear .18s ease-out both; }
+dialog::backdrop { background: #18181b66; }
+.dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.dialog-header h2 { color: var(--ink); font-size: 20px; line-height: 1.35; font-weight: 600; letter-spacing: -.025em; }
+.dialog-description { color: var(--muted); margin: 9px 0 18px; overflow-wrap: anywhere; }
+.dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 17px; }
+.field-help { font-size: 12px; color: var(--muted); margin-top: 8px; }
+dialog .notice { margin-top: 10px; }
+
+@keyframes rmc-appear {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

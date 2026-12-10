@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Eye, PencilLine, Trash2 } from 'lucide-react'
 import type { Message } from '../../../shared/review.ts'
-import { DeleteDialog } from '../../Dialog.tsx'
+import { DeleteDialog } from '../../shared/ui/Dialog.tsx'
 import { MessageForm } from './MessageForm.tsx'
 import { PostedAttachments } from './Attachments.tsx'
 import type { AttachmentEdit, StoredAttachments } from './Attachments.tsx'
@@ -14,16 +14,16 @@ export function PostedMessage({ message, kind, attachments, onView, onEdit, onDe
 }) {
   const [action, setAction] = useState<'edit' | 'delete' | null>(null)
   if (action === 'edit' && message.canEdit) {
-    return <div className="edit-message">
+    return <div className="edit-message mt-[9px]">
       <MessageForm kind={kind} initialBody={message.body} attachments={attachments} onCancel={() => setAction(null)}
         onSubmit={async (body, changes) => { await onEdit(body, changes); setAction(null) }} />
     </div>
   }
 
   return <>
-    {message.body && <p className="message-body">{message.body}</p>}
+    {message.body && <p className={`message-body ${kind === 'reply' ? 'mt-1.5' : 'mt-2'} text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]`}>{message.body}</p>}
     {attachments && <PostedAttachments {...attachments} />}
-    {(onView || message.canEdit || message.canDelete) && <div className="message-controls">
+    {(onView || message.canEdit || message.canDelete) && <div className="message-controls flex gap-2">
       {onView && <button type="button" className="thread-select" onClick={onView}>
         <Eye size={14} aria-hidden="true" />View
       </button>}
