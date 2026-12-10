@@ -1,16 +1,12 @@
 services:
   - type: web
-    name: feedback-system-api
+    name: feedback-system-trial
     runtime: node
     branch: main
-    plan: 0.5c-512mb
+    plan: free
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
-    disk:
-      name: feedback-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
@@ -19,7 +15,7 @@ services:
       - key: API_PORT
         value: "10000"
       - key: STORAGE_DIR
-        value: /var/data
+        value: /tmp/rmc-feedback
       - key: APP_ORIGIN
         sync: false
       - key: OWNER_EMAIL
