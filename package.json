@@ -1,0 +1,50 @@
+{
+  "name": "rmc-feedback-tool",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": "^24.11.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "node scripts/dev.mjs --api-only",
+    "build": "tsc --noEmit && vite build && npm run build:bridge",
+    "build:bridge": "node scripts/build-review-bridge.mjs",
+    "lint": "oxlint",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node --test --test-concurrency=1 tests/*.browser.mjs",
+    "preview": "vite preview",
+    "start": "node --env-file-if-exists=.env server/index.ts",
+    "hash-password": "node scripts/hash-password.mjs"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.2.1",
+    "google-auth-library": "^11.3.4",
+    "ipaddr.js": "2.5.0",
+    "lucide-react": "^0.575.0",
+    "multer": "^2.5.0",
+    "parse5": "^8.0.0",
+    "playwright-core": "^1.57.0",
+    "postcss": "^8.5.34",
+    "postcss-safe-parser": "7.1.0",
+    "postcss-value-parser": "^4.2.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "sweetalert2": "^11.26.26",
+    "undici": "7.30.5"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^24.10.9",
+    "@types/postcss-safe-parser": "^5.0.4",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.4",
+    "oxlint": "^1.75.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.2.0"
+  }
+}

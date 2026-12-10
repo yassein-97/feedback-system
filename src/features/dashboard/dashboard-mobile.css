@@ -1,0 +1,85 @@
+.project-library-controls, .project-filter-options { display: contents; }
+.project-portfolio-bar .project-filter-toggle { display: none; }
+
+@media (max-width: 720px) {
+  .dashboard .workspace-sidebar { position: sticky; min-height: 56px; padding-inline: 16px; }
+  .dashboard .workspace-nav button { min-height: 44px; padding-inline: 10px; }
+  .dashboard .dashboard-bar {
+    position: relative; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 6px 16px;
+  }
+  .dashboard .workspace-title { font-size: 15px; line-height: 1.25; }
+  .dashboard .account { grid-column: 2; grid-row: 1; gap: 4px; max-width: min(48vw, 245px); }
+  .dashboard .account > span:nth-child(2) { min-width: 0; }
+  .dashboard .account .notification-bell { margin: 0; }
+  .dashboard .account .icon-button,
+  .dashboard .dialog-header .icon-button,
+  .dashboard-projects .project-url-row .icon-button { width: 44px; height: 44px; }
+  .dashboard .dashboard-body { padding: 18px 16px 28px; }
+  .dashboard .dashboard-heading {
+    display: grid; gap: 12px; padding: 0; border: 0; background: transparent; box-shadow: none;
+  }
+  .dashboard .dashboard-heading h1 { font-size: 24px; }
+  .dashboard .dashboard-heading p { margin-top: 2px; font-size: 14px; }
+  .dashboard :is(.dashboard-heading, .dashboard-failure, dialog) .button { min-height: 44px; }
+  .dashboard dialog :is(input:not([type="checkbox"], [type="radio"]), select) { min-height: 44px; }
+  .dashboard dialog :is(input, select, textarea) { font-size: 16px; }
+  .dashboard :is(button, input, select, textarea, summary, a) { scroll-margin-block: 68px 12px; }
+
+  .dashboard-projects .dashboard-bar { padding-bottom: 12px; }
+  .dashboard-projects .dashboard-bar .search-field { grid-column: 1 / -1; grid-row: 2; }
+  .dashboard-projects .search-field input { min-height: 44px; font-size: 16px; }
+  .dashboard-projects .search-clear { width: 44px; height: 44px; margin-right: 0; border-radius: 50%; }
+  .dashboard-projects .dashboard-heading .project-toolbar-actions > .button { flex: 1 1 auto; padding-inline: 10px; }
+  .dashboard-projects .project-section { margin-top: 14px; }
+  .dashboard-projects .project-library-controls {
+    display: grid; gap: 8px; margin-bottom: 14px; padding: 12px;
+    border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--white);
+    box-shadow: var(--shadow-card);
+  }
+  .dashboard-projects .project-portfolio-bar,
+  .dashboard-projects .project-toolbar { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+  .dashboard-projects .project-portfolio-bar {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px;
+  }
+  .dashboard-projects .project-portfolio-bar > label { min-width: 0; }
+  .dashboard-projects .project-portfolio-bar > :not(label, .project-filter-toggle) { grid-column: 1 / -1; }
+  .dashboard-projects .project-portfolio-bar .project-toolbar-actions {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dashboard-projects .project-portfolio-bar .button { min-width: 0; padding-inline: 8px; }
+  .dashboard-projects .project-portfolio-bar .project-filter-toggle { display: inline-flex; gap: 6px; padding-inline: 10px; }
+  .dashboard-projects .project-filter-toggle[aria-expanded="true"] { background: var(--surface-raised); }
+  .dashboard-projects .project-filter-toggle .filter-count {
+    min-width: 18px; border-radius: 999px; background: var(--selection-soft); color: var(--selection);
+  }
+  .dashboard-projects .project-toolbar { display: grid; gap: 8px; }
+  .dashboard-projects .project-filter-options { display: none; }
+  .dashboard-projects .project-filter-options[data-open="true"] {
+    display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line);
+  }
+  .dashboard-projects .project-filters {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  }
+  .dashboard-projects .project-filters button {
+    justify-content: space-between; min-height: 44px; white-space: normal; text-align: left; line-height: 1.25;
+  }
+  .dashboard-projects .project-filter-options .project-toolbar-actions {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  }
+  .dashboard-projects .project-filter-options select { width: 100%; }
+  .dashboard-projects .project-count { display: block; margin: 0; }
+
+  .dashboard-projects :is(.project-portfolio-bar, .dashboard-empty) .button,
+  .dashboard-projects .project-library-controls select { min-height: 44px; }
+  .dashboard-projects .project-library-controls select { font-size: 16px; }
+  .dashboard-projects .client-share-projects label { min-height: 44px; }
+  .dashboard-projects :is(.client-share-projects label, .client-share-links li) { overflow-wrap: anywhere; }
+  .dashboard-projects .workspace-toast-region { inset-inline: 16px; bottom: 16px; }
+  .dashboard-projects .workspace-toast { width: fit-content; max-width: 100%; margin-left: auto; overflow-wrap: anywhere; }
+}
+
+@media (max-width: 480px) {
+  .dashboard .dashboard-bar .account > span:nth-child(2) {
+    display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}

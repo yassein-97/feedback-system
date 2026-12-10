@@ -1,0 +1,21 @@
+.attachment-picker { display: grid; gap: 6px; margin-top: 4px; }
+.attachment-drop {
+  display: flex; align-items: center; gap: 7px 10px; flex-wrap: wrap; padding: 7px;
+  border: 1px dashed var(--line-strong); border-radius: var(--radius-panel); color: var(--muted);
+  background: var(--surface-raised); font-size: 11px;
+}
+.attachment-drop[data-dragging="true"] { background: var(--primary-soft); border-color: var(--primary); color: var(--success); }
+.attachment-drop .button { min-height: 32px; }
+.attachment-drop .attachment-file-input { display: none; }
+.attachment-list { display: grid; gap: 5px; padding: 0; margin: 6px 0 1px; list-style: none; }
+.attachment-row {
+  display: grid; grid-template-columns: 38px minmax(0, 1fr) 34px; align-items: center; gap: 8px;
+  border-radius: var(--radius-panel); border: 1px solid var(--line); background: var(--white); padding: 5px; color: var(--ink);
+}
+.attachment-row > svg { justify-self: center; }
+.attachment-image { display: block; width: 38px; height: 38px; object-fit: contain; border-radius: var(--radius-control); background: var(--surface-raised); }
+.attachment-label { display: flex; flex-direction: column; font-size: 11px; }
+.attachment-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-label span { color: var(--muted); }
+.attachment-row .icon-button { width: 34px; height: 34px; }
+.posted-attachment .notice { margin-top: 4px; }
