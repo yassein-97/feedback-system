@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Preview } from '../shared/review.ts'
 import { readPreviewImportOrigins } from '../shared/workspace-policy.ts'
+import { ApiError } from './http.ts'
 
 export const production = process.env.NODE_ENV === 'production'
 export const vercel = process.env.VERCEL === '1'
@@ -28,8 +29,12 @@ export const ownerName = process.env.OWNER_NAME?.trim() || 'Project owner'
 export const passwordHash = process.env.OWNER_PASSWORD_HASH?.trim()
 export const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || undefined
 
-if (!ownerEmail || !passwordHash || !/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash)) {
-  throw new Error('Set OWNER_EMAIL and OWNER_PASSWORD_HASH in .env. See the README for setup.')
+const ownerSettings = [
+  !ownerEmail && 'OWNER_EMAIL',
+  (!passwordHash || !/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash)) && 'OWNER_PASSWORD_HASH',
+].filter(Boolean)
+if (ownerSettings.length) {
+  throw new ApiError(503, `Set ${ownerSettings.join(' and ')} in the server environment. Use the generated scrypt hash as OWNER_PASSWORD_HASH.`)
 }
 
 export function loadPreviews(): Preview[] {

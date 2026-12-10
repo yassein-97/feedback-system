@@ -17,7 +17,7 @@ test('the compiled Vercel function imports the emitted JavaScript app', () => {
     compilerOptions: options,
     fileName: entrypoint,
   })
-  assert.match(outputText, /from ['"]\.\.\/server\/app\.js['"]/)
+  assert.match(outputText, /import\(['"]\.\.\/server\/app\.js['"]\)/)
 })
 
 test('the Vercel function keeps API sessions and protected preview paths on the workspace origin', async () => {
